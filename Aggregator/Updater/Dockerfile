@@ -1,0 +1,8 @@
+FROM python:3.9-slim
+WORKDIR /app
+RUN pip install flask redis requests cloudevents
+COPY FrameWork /app/FrameWork
+RUN pip install /app/FrameWork
+COPY Aggregator/Updater/updater.py .
+EXPOSE 80
+CMD ["python", "updater.py"]

@@ -1,0 +1,186 @@
+# --- 1. BROKER ---
+apiVersion: eventing.knative.dev/v1
+kind: Broker
+metadata:
+  name: default
+  namespace: default
+---
+# --- 2. VALKEY (Fix név, suffix nélkül a belső eléréshez) ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: valkey
+  template:
+    metadata:
+      labels:
+        app: valkey
+    spec:
+      containers:
+      - name: valkey
+        image: valkey/valkey:7.2
+        ports:
+        - containerPort: 6379
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+spec:
+  selector:
+    app: valkey
+  ports:
+  - port: 6379
+    targetPort: 6379
+---
+# --- 3. RECEIVER ---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: receiver${KSVC_SUFFIX}
+spec:
+  template:
+    spec:
+      containers:
+      - image: ${REGISTRY}/sfl-aggregator-receiver:${TAG}
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8080
+        env:
+        - name: VALKEY_HOST
+          value: "valkey"
+        - name: LOCAL_ID
+          value: "${LOCAL_ID}"
+        - name: MODE
+          value: "${MODE}"
+        - name: BROKER_URL
+          value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
+---
+# --- 4. COUNTER ---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: counter${KSVC_SUFFIX}
+spec:
+  template:
+    spec:
+      containers:
+      - image: ${REGISTRY}/sfl-aggregator-counter:${TAG}
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8080
+        env:
+        - name: VALKEY_HOST
+          value: "valkey"
+        - name: THRESHOLD
+          value: "${THRESHOLD}"
+        - name: LOCAL_ID
+          value: "${LOCAL_ID}"
+        - name: BROKER_URL
+          value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
+---
+# --- 5. AGGREGATOR ---
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: aggregator${KSVC_SUFFIX}
+spec:
+  template:
+    spec:
+      containers:
+      - image: ${REGISTRY}/sfl-aggregator-aggregator:${TAG}
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8080
+        env:
+        - name: VALKEY_HOST
+          value: "valkey"
+        - name: MODE
+          value: "${MODE}"
+        - name: LOCAL_ID
+          value: "${LOCAL_ID}"
+        - name: BROKER_URL
+          value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
+---
+# --- 6. TRIGGER: COUNTER-HEZ ---
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: trigger-counter${KSVC_SUFFIX}
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: sfl.weights.received
+      localid: ${LOCAL_ID}
+  subscriber:
+    ref:
+      apiVersion: serving.knative.dev/v1
+      kind: Service
+      name: counter${KSVC_SUFFIX}
+  delivery:
+    retry: 5
+    backoffPolicy: linear
+    backoffDelay: "PT3S"
+    timeout: "PT120S"
+---
+# --- 7. TRIGGER: AGGREGATOR-HOZ ---
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: trigger-aggregator${KSVC_SUFFIX}
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: sfl.aggregation.start
+      localid: ${LOCAL_ID}
+  subscriber:
+    ref:
+      apiVersion: serving.knative.dev/v1
+      kind: Service
+      name: aggregator${KSVC_SUFFIX}
+  delivery:
+    retry: 5
+    backoffPolicy: linear
+    backoffDelay: "PT3S"
+    timeout: "PT120S"
+---
+# 8. TRIGGER: RECEIVER-HEZ (Elfogja az Edge-ből Skupperen jövő adatot)
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: trigger-receiver${KSVC_SUFFIX}
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: sfl.client.weights.ready
+  subscriber:
+    ref:
+      apiVersion: serving.knative.dev/v1
+      kind: Service
+      name: receiver${KSVC_SUFFIX}
+  delivery:
+    retry: 5
+    backoffPolicy: linear
+    backoffDelay: "PT3S"
+    timeout: "PT120S"
+---
+# 9. HÍD TRIGGER: LOCAL -> GLOBAL (Átdobja az aggregált súlyokat)
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: bridge-to-global${KSVC_SUFFIX}
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: sfl.local.weights.aggregated
+      localid: ${LOCAL_ID}
+  subscriber:
+    uri: http://global-broker.default.svc.cluster.local/default/default
