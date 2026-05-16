@@ -2,8 +2,9 @@
 set -euo pipefail
 source ./build/config.env
 
-# Belépünk a projekt gyökerébe
 cd "$(dirname "$0")/.."
+
+log() { echo -e "\e[34m[$(date +%T)] [BUILD_IMAGES]\e[0m $*"; }
 
 build_and_tag() {
     local dockerfile_path=$1
@@ -12,8 +13,11 @@ build_and_tag() {
     
     if [[ -f "$dockerfile_path" ]]; then
         log "Image építése és feltöltése: $full_image..."
-        docker build -t "$full_image" -f "$dockerfile_path" .
-        docker push "$full_image" 
+
+        local prefix="\x1b[34m[$(date +%T)] [BUILD_IMAGES]\x1b[0m"
+        
+        docker build -t "$full_image" -f "$dockerfile_path" . 2>&1 | sed "s/^/${prefix} /"
+        docker push "$full_image" 2>&1 | sed "s/^/${prefix} /"
     fi
 }
 
@@ -25,7 +29,7 @@ build_and_tag "Aggregator/Counter/Dockerfile"    "sfl-aggregator-counter"
 build_and_tag "Aggregator/Reciever/Dockerfile"   "sfl-aggregator-receiver"
 build_and_tag "Aggregator/Updater/Dockerfile"    "sfl-aggregator-updater"
 
-# A Client komponensek (a képen látott Ingress_Gateway stb. alapján)
+# A Client komponensek
 build_and_tag "Client/Ingress_Gateway/Dockerfile" "sfl-client-gateway"
 build_and_tag "Client/Preprocessing/Dockerfile"   "sfl-client-preprocessing"
 build_and_tag "Client/Training/Dockerfile"        "sfl-client-training"

@@ -2,7 +2,10 @@ FROM python:3.9-slim
 
 WORKDIR /app
 
-RUN pip install flask redis cloudevents requests torch --index-url https://download.pytorch.org/whl/cpu
+RUN pip install flask redis cloudevents requests
+
+RUN pip install torch --extra-index-url https://download.pytorch.org/whl/cpu
+
 COPY FrameWork /app/FrameWork
 RUN pip install /app/FrameWork
 

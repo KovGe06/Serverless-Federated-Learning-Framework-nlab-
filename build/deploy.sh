@@ -3,6 +3,8 @@ set -euo pipefail
 source build/config.env
 cd "$(dirname "$0")/.."   
 
+log() { echo -e "\e[34m[$(date +%T)] [DEPLOY]\e[0m $*"; }
+
 TOTAL_CLIENTS=$((NUM_LOCAL_AGGS * NUM_CLIENTS_PER_LOCAL))
 export REGISTRY="${EXTERNAL_REGISTRY}"
 

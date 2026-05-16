@@ -2,8 +2,8 @@ import json, os, time, uuid, traceback
 import redis
 import requests
 from flask import Flask, request, make_response
-from cloudevents.http import from_http, CloudEvent
-from cloudevents.conversion import to_structured
+from cloudevents.http import from_http, CloudEvent # type: ignore
+from cloudevents.conversion import to_structured # type: ignore
 from sfl_framework import Model_Wrapper
 
 app = Flask(__name__)
@@ -100,7 +100,7 @@ def train():
         new_weights = model.get_weights()
         new_weights["_model_name"] = MODEL_NAME
         valkey.set(f"{client_id}:model:weights", json.dumps(new_weights))
-
+        model.evaluate()
         # Loss számítása és metrika mentés
         eval_res    = model.evaluate({"client_id": client_id, "data": train_data})
         loss_mse    = eval_res.get("mse",         0.0)

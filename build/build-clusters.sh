@@ -2,6 +2,8 @@
 set -euo pipefail
 source ./build/config.env
 
+log() { echo "[$(date +%T)] $*"; }
+
 REG_NAME='kind-registry'
 REG_PORT='5001'
 
@@ -65,4 +67,4 @@ create_cluster "sfl-global" "$PORT_GLOBAL"
 create_cluster "sfl-local" "$PORT_LOCAL"
 create_cluster "sfl-edge" "$PORT_EDGE"
 
-log "Clusterek sikeresen létrehozva és a registry-hez kötve!
+log "Clusterek sikeresen létrehozva és a registry-hez kötve!"
