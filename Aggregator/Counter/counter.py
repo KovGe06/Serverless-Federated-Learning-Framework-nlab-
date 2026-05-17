@@ -1,77 +1,58 @@
-import json
 import os
 import time
-import redis
-import requests
+import traceback
 from flask import Flask, request
-from cloudevents.http import CloudEvent
-from cloudevents.conversion import to_structured
+from sfl_framework.valkey_client import hlen, try_lock, delete, set_once, read_raw, agg_key
+from sfl_framework.events import send_event
 
 app = Flask(__name__)
 
-VALKEY_HOST = os.environ.get("VALKEY_HOST", "valkey.default.svc.cluster.local")
-THRESHOLD = int(os.environ.get("THRESHOLD", "1"))
-LOCAL_ID = os.environ.get("LOCAL_ID", "aggregator")
+THRESHOLD             = int(os.environ.get("THRESHOLD",             "1"))
 AGGREGATION_TIMEOUT_S = int(os.environ.get("AGGREGATION_TIMEOUT_S", "0"))
-BROKER_URL = os.environ.get("BROKER_URL", "http://broker-ingress.knative-eventing.svc.cluster.local/default/default")
 
-valkey = redis.Redis(host=VALKEY_HOST, port=6379, decode_responses=True)
-PENDING_KEY = f"{LOCAL_ID}:pending_weights"
-PROGRESS_KEY = f"{LOCAL_ID}:aggregation_in_progress"
-FIRST_WEIGHT_TS_KEY = f"{LOCAL_ID}:first_weight_ts"
-
-def send_cloudevent(event_type, source, data, **extensions):
-    event = CloudEvent(
-        attributes={
-            "type": event_type,
-            "source": source,
-            "datacontenttype": "application/json",
-            **{k: v for k, v in extensions.items()}
-        },
-        data=data
-    )
-    headers, body = to_structured(event)
-    resp = requests.post(BROKER_URL, data=body, headers=headers)
-    print(f"DEBUG: [{LOCAL_ID}] Esemény elküldve ({event_type}), válasz: {resp.status_code}", flush=True)
 
 @app.route("/", methods=["POST"])
 def count():
     try:
-        current_count = valkey.hlen(PENDING_KEY)
-        print(f"DEBUG: [{LOCAL_ID}] Súlyok: {current_count}/{THRESHOLD}", flush=True)
+        data     = request.get_json() or {}
+        local_id = data.get("receiver_id") or os.environ.get("LOCAL_ID", "aggregator")
+
+        pending_key = agg_key(local_id, "pending_weights")
+        lock_key    = agg_key(local_id, "aggregation_in_progress")
+        ts_key      = agg_key(local_id, "first_weight_ts")
+
+        current_count = hlen(pending_key)
+        print(f"[{local_id}] Weights: {current_count}/{THRESHOLD}", flush=True)
 
         should_trigger = current_count >= THRESHOLD
 
         if not should_trigger and AGGREGATION_TIMEOUT_S > 0 and current_count > 0:
-            if not valkey.exists(FIRST_WEIGHT_TS_KEY):
-                valkey.set(FIRST_WEIGHT_TS_KEY, str(time.time()))
-            first_ts = float(valkey.get(FIRST_WEIGHT_TS_KEY) or time.time())
-            elapsed = time.time() - first_ts
-            if elapsed >= AGGREGATION_TIMEOUT_S:
-                print(f"DEBUG: [{LOCAL_ID}] Timeout ({elapsed:.0f}s), aggregáció {current_count} súllyal.", flush=True)
+            set_once(ts_key, str(time.time()))
+            first_ts = read_raw(ts_key)
+            if first_ts and (time.time() - float(first_ts)) >= AGGREGATION_TIMEOUT_S:
+                print(f"[{local_id}] Timeout triggered with {current_count} weights.", flush=True)
                 should_trigger = True
 
         if not should_trigger:
             return "Waiting", 200
 
-        # setnx: atomi lock
-        if not valkey.setnx(PROGRESS_KEY, "true"):
-            print(f"DEBUG: [{LOCAL_ID}] Aggregáció folyamatban.", flush=True)
+        if not try_lock(lock_key):
             return "Aggregation in progress", 200
 
-        valkey.delete(FIRST_WEIGHT_TS_KEY)
-        print(f"DEBUG: [{LOCAL_ID}] Aggregáció indul, súlyok: {current_count}", flush=True)
+        delete(ts_key)
+        print(f"[{local_id}] Starting aggregation with {current_count} weights.", flush=True)
 
-        send_cloudevent(
+        send_event(
             "sfl.aggregation.start",
-            f"counter-{LOCAL_ID}",
-            {"status": "ready", "local_id": LOCAL_ID, "count": current_count},
-            localid=LOCAL_ID,
+            f"counter-{local_id}",
+            {"status": "ready", "local_id": local_id, "count": current_count},
+            localid=local_id,
         )
         return "", 200
     except Exception as e:
-        print(f"!!! COUNTER HIBA ({LOCAL_ID}): {e}", flush=True)
+        traceback.print_exc()
         return str(e), 500
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8080)

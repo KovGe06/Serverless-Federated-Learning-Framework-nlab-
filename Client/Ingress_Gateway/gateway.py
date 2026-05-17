@@ -1,140 +1,86 @@
-import json, os, time, uuid, threading
-import redis
-import requests
+import os
+import threading
 from flask import Flask, request, jsonify
+from sfl_framework.valkey_client import read, read_raw, delete, read_records, scan, client_key
+from sfl_framework.events import send_event_with_retry
 
 app = Flask(__name__)
 
-BROKER_URL   = os.getenv("K_SINK",       "http://broker-ingress.knative-eventing.svc.cluster.local/default/default")
-CLIENT_ID    = os.getenv("CLIENT_ID",    "unknown_client")
-VALKEY_HOST  = os.environ.get("VALKEY_HOST", "valkey.default.svc.cluster.local")
 
-valkey = redis.Redis(host=VALKEY_HOST, port=6379, decode_responses=True)
+_ALL_KEYS   = ["data:processed", "model:weights", "round", "metrics"]
+_ROUND_KEYS = ["data:processed", "model:weights"]
 
 
-def send_to_broker(data: dict, headers: dict):
-    for attempt in range(20):
-        try:
-            r = requests.post(BROKER_URL, json=data, headers=headers, timeout=60)
-            if r.status_code < 300:
-                return
-            print(f"[BROKER RETRY {attempt+1}/20] status={r.status_code}", flush=True)
-        except Exception as e:
-            print(f"[BROKER RETRY {attempt+1}/20] {e}", flush=True)
-        time.sleep(5)
+def _async_event(event_type: str, data: dict, **extensions):
+    threading.Thread(
+        target=send_event_with_retry,
+        args=(event_type, "edge-node-ingress", data),
+        kwargs={"retries": 20, "retry_delay": 5.0, **extensions},
+        daemon=True,
+    ).start()
 
 
-# /data erre az URL-re kell jönnie minden adatnak  data.arrived trigger
+# /data
+
 @app.route("/data", methods=["POST"])
 def ingress_data():
     data = request.get_json() or {}
-    data["client_id"] = CLIENT_ID
-    headers = {
-        "Ce-Id":          str(uuid.uuid4()),
-        "Ce-Specversion": "1.0",
-        "Ce-Type":        "sfl.data.arrived",
-        "Ce-Clientid":    CLIENT_ID,
-        "Ce-Source":      "edge-node-ingress",
-        "Content-Type":   "application/json",
-    }
-    threading.Thread(target=send_to_broker, args=(data, headers), daemon=True).start()
-    return jsonify({"status": "accepted_async", "event": "sfl.data.arrived"}), 202
+    client_id = data.get("client_id") or os.getenv("CLIENT_ID", "unknown_client")
+    data["client_id"] = client_id
+    _async_event("sfl.data.arrived", data, clientid=client_id)
+    return jsonify({"status": "accepted"}), 202
 
 
-# /model erre az URL-re érkezik a globális modell paraméterek
 @app.route("/model", methods=["POST"])
 def ingress_model():
     data = request.get_json() or {}
-    data["client_id"] = CLIENT_ID
-    headers = {
-        "Ce-Id":          str(uuid.uuid4()),
-        "Ce-Specversion": "1.0",
-        "Ce-Type":        "sfl.model.updated",
-        "Ce-Clientid":    CLIENT_ID,
-        "Ce-Source":      "edge-node-ingress",
-        "Content-Type":   "application/json",
-    }
-    threading.Thread(target=send_to_broker, args=(data, headers), daemon=True).start()
-    return jsonify({"status": "accepted_async", "event": "sfl.model.updated"}), 202
+    client_id = data.get("client_id") or os.getenv("CLIENT_ID", "unknown_client")
+    data["client_id"] = client_id
+    _async_event("sfl.model.updated", data, clientid=client_id)
+    return jsonify({"status": "accepted"}), 202
 
 
-# /status valkey elérése a tesztekhez
-@app.route("/status/<client_id>", methods=["GET", "DELETE"])
-def handle_status(client_id):
+# /metrics/
+
+@app.route("/metrics/<client_id>", methods=["GET", "DELETE"])
+def metrics(client_id):
+    """GET  → returns training metrics + current status (global_version, phase flags).
+       DELETE → clears client state.
+                ?round=1  keeps the global model so learning continues across rounds.
+    """
     try:
         if request.method == "DELETE":
-            valkey.delete(
-                f"{client_id}:data:processed",
-                f"{client_id}:model:weights",
-                f"{client_id}:model:global_weights",
-                f"{client_id}:model:global_version",
-                f"{client_id}:round",
-                f"{client_id}:metrics",
-            )
+            keys = _ROUND_KEYS if request.args.get("round") else _ALL_KEYS
+            delete(*[client_key(client_id, k) for k in keys])
             return jsonify({"status": "cleared"}), 200
 
+        limit  = int(request.args.get("limit", 500))
+        rounds = read_records(client_key(client_id, "metrics"), -limit, -1)
         return jsonify({
-            "preprocessed_data": valkey.get(f"{client_id}:data:processed"),
-            "local_weights":     valkey.get(f"{client_id}:model:weights"),
-            "global_weights":    valkey.get(f"{client_id}:model:global_weights"),
-            "global_version":    int(valkey.get(f"{client_id}:model:global_version") or 0),
+            "client_id":     client_id,
+            "global_version": int(read_raw("global:model:version") or 0),
+            "has_data":      read(client_key(client_id, "data:processed")) is not None,
+            "has_local_weights":  read(client_key(client_id, "model:weights")) is not None,
+            "has_global_weights": read("global:model:weights") is not None,
+            "round_count":   len(rounds),
+            "rounds":        rounds,
         }), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
 
-# /round-reset/<client_id>
-
-@app.route("/round-reset/<client_id>", methods=["DELETE"])
-def round_reset(client_id):
-    try:
-        valkey.delete(
-            f"{client_id}:data:processed",
-            f"{client_id}:model:weights",
-        )
-        return jsonify({"status": "round_reset", "client_id": client_id}), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-# /metrics/<client_id> 
-
-@app.route("/metrics/<client_id>", methods=["GET"])
-def get_metrics(client_id):
-    try:
-        limit = int(request.args.get("limit", 500))
-        raw   = valkey.lrange(f"{client_id}:metrics", -limit, -1)
-        rounds = []
-        for r in raw:
-            try:
-                rounds.append(json.loads(r))
-            except Exception:
-                pass
-        return jsonify({
-            "client_id":   client_id,
-            "round_count": len(rounds),
-            "rounds":      rounds,
-        }), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-# /metrics/all 
-
+# /metrics/all
 @app.route("/metrics/all", methods=["GET"])
-def get_all_metrics():
+def all_metrics():
     try:
-        pattern = "*:metrics"
-        keys    = valkey.keys(pattern)
-        per_client = {}
-        for key in keys:
-            cid  = key.rsplit(":metrics", 1)[0]
-            raw  = valkey.lrange(key, 0, -1)
-            per_client[cid] = [json.loads(r) for r in raw if r]
-
-        return jsonify({"clients": per_client}), 200
+        result = {
+            key.rsplit(":metrics", 1)[0]: read_records(key)
+            for key in scan("*:metrics")
+        }
+        return jsonify({"clients": result}), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
 
 
 if __name__ == "__main__":

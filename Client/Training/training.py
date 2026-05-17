@@ -1,20 +1,23 @@
-import json, os, time, uuid, traceback
-import redis
-import requests
+import json
+import os
+import time
+import traceback
 from flask import Flask, request, make_response
-from cloudevents.http import from_http, CloudEvent # type: ignore
-from cloudevents.conversion import to_structured # type: ignore
 from sfl_framework import Model_Wrapper
+from sfl_framework.valkey_client import read, write, append_record, incr, client_key
+from sfl_framework.events import send_event
+
+try:
+    from cloudevents.http import from_http
+except ImportError:
+    from cloudevents.v1.http import from_http
 
 app = Flask(__name__)
 
-VALKEY_HOST    = os.environ.get("VALKEY_HOST",  "valkey.default.svc.cluster.local")
-MODEL_NAME     = os.environ.get("MODEL_NAME",   "linear_regression")
-CLIENT_ID_ENV  = os.environ.get("CLIENT_ID",    "default_client")
-BROKER_URL     = os.environ.get("BROKER_URL",   "http://broker-ingress.knative-eventing.svc.cluster.local/default/default")
-METRICS_LIMIT  = int(os.environ.get("METRICS_LIMIT", "200"))   # Valkey listában tárolt max round
+MODEL_NAME     = os.environ.get("MODEL_NAME",     "linear_regression")
+NUM_LOCAL_AGGS = int(os.environ.get("NUM_LOCAL_AGGS", "1"))
+METRICS_LIMIT  = int(os.environ.get("METRICS_LIMIT",  "200"))
 
-valkey    = redis.Redis(host=VALKEY_HOST, port=6379, decode_responses=True)
 node_cache: dict = {}
 
 
@@ -25,43 +28,12 @@ def get_model(client_id: str) -> Model_Wrapper:
     return node_cache[key]
 
 
-def send_cloudevent(event_type: str, source: str, data: dict, **extensions):
-    event = CloudEvent(
-        attributes={
-            "type": event_type,
-            "source": source,
-            "datacontenttype": "application/json",
-            **{k: v for k, v in extensions.items()},
-        },
-        data=data,
-    )
-    headers, body = to_structured(event)
-    resp = requests.post(BROKER_URL, data=body, headers=headers)
-    print(f"DEBUG: Esemény elküldve ({event_type}), válasz: {resp.status_code}", flush=True)
-
-
-
-def _store_metrics(client_id: str, loss: float, rmse: float,
-                   n_samples: int, train_ms: float, param_count: int):
-    """Valkey listába menti az aktuális round metrikáit (idő szerinti sorrend)."""
-    round_num = valkey.incr(f"{client_id}:round") - 1
-    record = json.dumps({
-        "round":       round_num,
-        "loss_mse":    round(loss, 6),
-        "loss_rmse":   round(rmse, 6),
-        "n_samples":   n_samples,
-        "train_ms":    round(train_ms, 1),
-        "param_count": param_count,
-        "model":       MODEL_NAME,
-        "timestamp":   round(time.time(), 3),
-    })
-    pipe = valkey.pipeline()
-    pipe.rpush(f"{client_id}:metrics", record)
-    pipe.ltrim(f"{client_id}:metrics", -METRICS_LIMIT, -1)   # legutóbbi N round
-    pipe.execute()
-    print(f"DEBUG: Metrika mentve – round={round_num} loss={loss:.4f} "
-          f"rmse={rmse:.4f} train={train_ms:.0f}ms", flush=True)
-
+def _local_id_for(client_id: str) -> str:
+    try:
+        n = int(client_id.split("-")[-1])
+    except (ValueError, IndexError):
+        n = abs(hash(client_id))
+    return f"local-agg-{(n - 1) % NUM_LOCAL_AGGS + 1}"
 
 
 @app.route("/", methods=["POST"])
@@ -71,50 +43,56 @@ def train():
         if event["type"] != "data.preprocessed":
             return "Ignored", 200
 
-        client_id = CLIENT_ID_ENV
-        processed_str = valkey.get(f"{client_id}:data:processed")
-        if not processed_str:
+        # client_id: from CloudEvent
+        client_id  = event.get("clientid") or os.environ.get("CLIENT_ID", "default_client")
+        processed  = read(client_key(client_id, "data:processed"))
+        if not processed:
             return "No data", 200
 
-        processed    = json.loads(processed_str)
-        train_data   = processed.get("data", [])
-        model        = get_model(client_id)
+        train_data = processed.get("data", [])
+        model      = get_model(client_id)
 
-        # Globális súlyok betöltése
-        gw_str = valkey.get(f"{client_id}:model:global_weights")
-        if gw_str:
+        global_weights = read("global:model:weights")
+        if global_weights:
             try:
-                gw = json.loads(gw_str)
-                if gw.get("_model_name", MODEL_NAME) == MODEL_NAME:
-                    model.set_weights(gw)
-                else:
-                    print(f"DEBUG: Globális súlyok kihagyva eltérő modell: "
-                          f"{gw.get('_model_name')} != {MODEL_NAME}", flush=True)
+                if global_weights.get("_model_name", MODEL_NAME) == MODEL_NAME:
+                    model.set_weights(global_weights)
             except Exception as e:
-                print(f"DEBUG: Globális súlyok betöltése sikertelen: {e}", flush=True)
+                print(f"[{client_id}] Failed to load global weights: {e}", flush=True)
 
         t0 = time.perf_counter()
+    
+        #train 
         model.train({"client_id": client_id, "data": train_data})
+        
         train_ms = (time.perf_counter() - t0) * 1000.0
 
         new_weights = model.get_weights()
         new_weights["_model_name"] = MODEL_NAME
-        valkey.set(f"{client_id}:model:weights", json.dumps(new_weights))
-        model.evaluate()
-        # Loss számítása és metrika mentés
-        eval_res    = model.evaluate({"client_id": client_id, "data": train_data})
-        loss_mse    = eval_res.get("mse",         0.0)
-        loss_rmse   = eval_res.get("rmse",        0.0)
-        param_count = eval_res.get("param_count", 0)
-        _store_metrics(client_id, loss_mse, loss_rmse,
-                       len(train_data), train_ms, param_count)
+        write(client_key(client_id, "model:weights"), new_weights)
 
-        # Súlyok küldése az aggregátornak
-        send_cloudevent(
+        eval_res  = model.evaluate({"client_id": client_id, "data": train_data})
+        round_num = incr(client_key(client_id, "round")) - 1
+        append_record(client_key(client_id, "metrics"), {
+            "round":       round_num,
+            "loss_mse":    round(eval_res.get("mse",         0.0), 6),
+            "loss_rmse":   round(eval_res.get("rmse",        0.0), 6),
+            "accuracy":    round(eval_res.get("accuracy",    0.0), 6),
+            "n_samples":   len(train_data),
+            "train_ms":    round(train_ms, 1),
+            "param_count": eval_res.get("param_count", 0),
+            "model":       MODEL_NAME,
+            "timestamp":   round(time.time(), 3),
+        }, METRICS_LIMIT)
+        print(f"[{client_id}] round={round_num} mse={eval_res.get('mse', 0):.4f} train={train_ms:.0f}ms", flush=True)
+
+        local_id = _local_id_for(client_id)
+        send_event(
             "sfl.client.weights.ready",
             f"training-{client_id}",
             {"client_id": client_id, "weights": new_weights},
             clientid=client_id,
+            localid=local_id,
         )
         return make_response("", 200)
 

@@ -39,11 +39,11 @@ spec:
   - port: 6379
     targetPort: 6379
 ---
-# 4. GATEWAY
+# 4. GATEWAY 
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
-  name: gateway${KSVC_SUFFIX} # JÓ
+  name: gateway
   namespace: default
 spec:
   template:
@@ -54,37 +54,31 @@ spec:
         env:
         - name: K_SINK
           value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
-        - name: CLIENT_ID
-          value: "${CLIENT_ID}"
         - name: VALKEY_HOST
           value: "valkey.default.svc.cluster.local"
-
 ---
-# 5. PREPROCESSING
+# 5. PREPROCESSING 
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
-  name: preprocessing${KSVC_SUFFIX} # JÓ
+  name: preprocessing
 spec:
   template:
     spec:
       containers:
       - image: ${REGISTRY}/sfl-client-preprocessing:${TAG}
-        imagePullPolicy: IfNotPresent 
+        imagePullPolicy: IfNotPresent
         env:
         - name: VALKEY_HOST
           value: "valkey.default.svc.cluster.local"
         - name: K_SINK
           value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
-        - name: CLIENT_ID
-          value: "${CLIENT_ID}"
-
 ---
 # 6. TRAINING
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
-  name: training${KSVC_SUFFIX} # JÓ
+  name: training
 spec:
   template:
     spec:
@@ -94,42 +88,18 @@ spec:
         env:
         - name: VALKEY_HOST
           value: "valkey.default.svc.cluster.local"
-        - name: CLIENT_ID
-          value: "${CLIENT_ID}"
         - name: BROKER_URL
           value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
         - name: MODEL_NAME
-          value: "linear_regression"
-
+          value: "${MODEL_NAME}"
+        - name: NUM_LOCAL_AGGS
+          value: "${NUM_LOCAL_AGGS}"
 ---
-# 7. TRIGGER: TRAINING-HEZ
-apiVersion: eventing.knative.dev/v1
-kind: Trigger
-metadata:
-  name: trigger-training${KSVC_SUFFIX}
-spec:
-  broker: default
-  filter:
-    attributes:
-      type: data.preprocessed
-      clientid: ${CLIENT_ID}
-  subscriber:
-    ref:
-      apiVersion: serving.knative.dev/v1
-      kind: Service
-      name: training${KSVC_SUFFIX}
-  delivery:
-    retry: 5
-    backoffPolicy: linear
-    backoffDelay: "PT3S"
-    timeout: "PT120S"
-
----
-# 8. UPDATER
+# 7. UPDATER
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
-  name: updater${KSVC_SUFFIX}
+  name: updater-client
 spec:
   template:
     spec:
@@ -139,38 +109,54 @@ spec:
         env:
         - name: VALKEY_HOST
           value: "valkey.default.svc.cluster.local"
-        - name: CLIENT_ID
-          value: "${CLIENT_ID}"
-
 ---
-# 9. TRIGGER: PREPROCESSING-HEZ
+# 8. TRIGGER: preprocessing-hoz
 apiVersion: eventing.knative.dev/v1
 kind: Trigger
 metadata:
-  name: trigger-preprocessing${KSVC_SUFFIX}
+  name: trigger-preprocessing
 spec:
   broker: default
   filter:
     attributes:
       type: sfl.data.arrived
-      clientid: ${CLIENT_ID}
   subscriber:
     ref:
       apiVersion: serving.knative.dev/v1
       kind: Service
-      name: preprocessing${KSVC_SUFFIX}
+      name: preprocessing
   delivery:
     retry: 5
     backoffPolicy: linear
     backoffDelay: "PT3S"
     timeout: "PT120S"
-
 ---
-# 10. TRIGGER: UPDATER-HEZ
+# 9. TRIGGER: training-hoz
 apiVersion: eventing.knative.dev/v1
 kind: Trigger
 metadata:
-  name: trigger-updater${KSVC_SUFFIX}
+  name: trigger-training
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: data.preprocessed
+  subscriber:
+    ref:
+      apiVersion: serving.knative.dev/v1
+      kind: Service
+      name: training
+  delivery:
+    retry: 5
+    backoffPolicy: linear
+    backoffDelay: "PT3S"
+    timeout: "PT120S"
+---
+# 10. TRIGGER: updater-hez 
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: trigger-updater-client
 spec:
   broker: default
   filter:
@@ -180,23 +166,22 @@ spec:
     ref:
       apiVersion: serving.knative.dev/v1
       kind: Service
-      name: updater${KSVC_SUFFIX}
+      name: updater-client
   delivery:
     retry: 5
     backoffPolicy: linear
     backoffDelay: "PT3S"
     timeout: "PT120S"
 ---
-# 11. HÍD TRIGGER: EDGE -> LOCAL
+# 11. HÍD TRIGGER: Edge -> Local
 apiVersion: eventing.knative.dev/v1
 kind: Trigger
 metadata:
-  name: bridge-to-local${KSVC_SUFFIX}
+  name: bridge-to-local
 spec:
   broker: default
   filter:
     attributes:
       type: sfl.client.weights.ready
-      clientid: ${CLIENT_ID}
   subscriber:
     uri: http://local-broker.default.svc.cluster.local/default/default

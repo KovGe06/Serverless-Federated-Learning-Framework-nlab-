@@ -1,80 +1,76 @@
-import json
 import os
-import uuid
-import redis
-import requests
+import traceback
 from flask import Flask, request, jsonify
-from cloudevents.http import CloudEvent
-from cloudevents.conversion import to_structured
+from sfl_framework.valkey_client import hset, hlen, hgetall, delete, agg_key
+from sfl_framework.events import send_event
 
 app = Flask(__name__)
 
-VALKEY_HOST = os.environ.get("VALKEY_HOST", "valkey.default.svc.cluster.local")
-LOCAL_ID = os.environ.get("LOCAL_ID", "aggregator")
-MODE = os.environ.get("MODE", "local")
-BROKER_URL = os.environ.get("BROKER_URL", "http://broker-ingress.knative-eventing.svc.cluster.local/default/default")
+_DEFAULT_LOCAL_ID = os.environ.get("LOCAL_ID", "aggregator")
+_MODE = os.environ.get("MODE", "local").lower()
 
-valkey = redis.Redis(host=VALKEY_HOST, port=6379, decode_responses=True)
 
-PENDING_KEY = f"{LOCAL_ID}:pending_weights"
-RESULT_KEY = "global:aggregated:weights" if MODE == "global" else f"{LOCAL_ID}:aggregated:weights"
-PROGRESS_KEY = f"{LOCAL_ID}:aggregation_in_progress"
-FIRST_WEIGHT_TS_KEY = f"{LOCAL_ID}:first_weight_ts"
+def _get_local_id() -> str:
+    if _MODE == "global":
+        return _DEFAULT_LOCAL_ID
+    return (request.headers.get("Ce-Localid")
+            or request.headers.get("ce-localid")
+            or _DEFAULT_LOCAL_ID)
 
-def send_cloudevent(event_type, source, data, **extensions):
-    event = CloudEvent(
-        attributes={
-            "type": event_type,
-            "source": source,
-            "datacontenttype": "application/json",
-            **{k: v for k, v in extensions.items()}
-        },
-        data=data
+
+def _keys(local_id: str):
+    return (
+        agg_key(local_id, "pending_weights"),
+        agg_key(local_id, "aggregated:weights"),
+        agg_key(local_id, "aggregation_in_progress"),
+        agg_key(local_id, "first_weight_ts"),
     )
-    headers, body = to_structured(event)
-    resp = requests.post(BROKER_URL, data=body, headers=headers)
-    print(f"DEBUG: [{LOCAL_ID}] Esemény elküldve ({event_type}), válasz: {resp.status_code}", flush=True)
+
 
 @app.route("/", methods=["POST"])
 def collect_weights():
     try:
-        data = request.get_json() or {}
+        local_id  = _get_local_id()
+        data      = request.get_json() or {}
         sender_id = data.get("client_id")
-        weights = data.get("weights")
-
+        weights   = data.get("weights")
         if not sender_id or weights is None:
             return "Missing client_id or weights", 400
 
-        valkey.hset(PENDING_KEY, sender_id, json.dumps(weights))
-        print(f"DEBUG: [{LOCAL_ID}] Súly érkezett: {sender_id}", flush=True)
+        pending_key = agg_key(local_id, "pending_weights")
+        hset(pending_key, sender_id, weights)
+        print(f"[{local_id}] Weight received: {sender_id}", flush=True)
 
-        send_cloudevent(
+        send_event(
             "sfl.weights.received",
-            f"receiver-{LOCAL_ID}",
-            {"sender_id": sender_id, "receiver_id": LOCAL_ID},
-            localid=LOCAL_ID,
+            f"receiver-{local_id}",
+            {"sender_id": sender_id, "receiver_id": local_id},
+            localid=local_id,
         )
         return "", 200
     except Exception as e:
+        traceback.print_exc()
         return str(e), 500
 
-@app.route("/status", methods=["GET", "DELETE"])
-def handle_status():
-    try:
-        if request.method == "DELETE":
-            valkey.delete(PENDING_KEY, RESULT_KEY, PROGRESS_KEY, FIRST_WEIGHT_TS_KEY)
-            return jsonify({"status": f"cleared {LOCAL_ID}"}), 200
 
+@app.route("/metrics", methods=["GET", "DELETE"])
+def metrics():
+    try:
+        specific_id = request.args.get("id") or _DEFAULT_LOCAL_ID
+        if request.method == "DELETE":
+            pending_k, result_k, lock_k, ts_k = _keys(specific_id)
+            delete(pending_k, result_k, lock_k, ts_k)
+            return jsonify({"status": f"cleared {specific_id}"}), 200
+        pending_k = agg_key(specific_id, "pending_weights")
+        pending = hgetall(pending_k)
         return jsonify({
-            "id": LOCAL_ID,
-            "mode": MODE,
-            "pending_count": valkey.hlen(PENDING_KEY),
-            "pending_senders": list(valkey.hgetall(PENDING_KEY).keys()),
-            "result_ready": valkey.exists(RESULT_KEY) == 1,
-            "aggregated_model": valkey.get(RESULT_KEY)
+            "id":              specific_id,
+            "pending_count":   len(pending),
+            "pending_senders": list(pending.keys()),
         }), 200
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8080)

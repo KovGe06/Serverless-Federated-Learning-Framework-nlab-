@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source build/config.env
-cd "$(dirname "$0")/.."   
+cd "$(dirname "$0")/.."
 
 log() { echo -e "\e[34m[$(date +%T)] [DEPLOY]\e[0m $*"; }
 
-TOTAL_CLIENTS=$((NUM_LOCAL_AGGS * NUM_CLIENTS_PER_LOCAL))
 export REGISTRY="${EXTERNAL_REGISTRY}"
 
-log "Knative konfigurálása a clusterekben..."
+# Knative domain konfiguráció
+log "Knative konfigurálása..."
 for cluster in sfl-global sfl-local sfl-edge; do
     kubectl --context "kind-${cluster}" patch configmap config-domain \
         -n knative-serving --type merge \
@@ -19,55 +19,47 @@ for cluster in sfl-global sfl-local sfl-edge; do
         -p "{\"data\":{\"registries-skipping-tag-resolving\":\"docker.io,kind.local,${REGISTRY},localhost:5001\"}}"
 done
 
+# sfl-global
 log "[sfl-global] Global Aggregator telepítése..."
+
 export MODE="global"
 export LOCAL_ID="global-aggregator"
 export KSVC_SUFFIX="-global"
 export THRESHOLD="${THRESHOLD_GLOBAL}"
 
-# Kliens eszközök IP címei
-CLIENT_URLS_VALUE=""
-for i in $(seq 1 "${TOTAL_CLIENTS}"); do
-    URL="http://updater-client-${i}" 
-    CLIENT_URLS_VALUE="${CLIENT_URLS_VALUE:+${CLIENT_URLS_VALUE},}${URL}"
-done
-export CLIENT_URLS="${CLIENT_URLS_VALUE}"
-
-envsubst '${REGISTRY} ${TAG} ${MODE} ${LOCAL_ID} ${KSVC_SUFFIX} ${THRESHOLD} ${CLIENT_URLS}' \
+envsubst '${REGISTRY} ${TAG} ${MODE} ${LOCAL_ID} ${KSVC_SUFFIX} ${THRESHOLD}' \
     < Aggregator/global_manifest.yaml \
-    | kubectl --context kind-sfl-global apply -f -
+    | kubectl --context kind-sfl-global apply --server-side --force-conflicts -f -
 
+# sfl-local
+log "[sfl-local] Shared Local Aggregator telepítése..."
 
-
-
-log "[sfl-local] Lokális aggregátorok telepítése..."
-export MODE="local"
 export THRESHOLD="${THRESHOLD_LOCAL}"
 
-for i in $(seq 1 "${NUM_LOCAL_AGGS}"); do
-    export LOCAL_ID="local-agg-${i}"
-    export KSVC_SUFFIX="-local-agg-${i}"
-    
-    envsubst '${REGISTRY} ${TAG} ${MODE} ${LOCAL_ID} ${KSVC_SUFFIX} ${THRESHOLD}' \
-        < Aggregator/local_manifest.yaml \
-        | kubectl --context kind-sfl-local apply -f -
-done
+envsubst '${REGISTRY} ${TAG} ${THRESHOLD}' \
+    < Aggregator/local_manifest.yaml \
+    | kubectl --context kind-sfl-local apply --server-side --force-conflicts -f -
+
+# sfl-edge 
+log "[sfl-edge] Client Services telepítése..."
+
+export MODEL_NAME="${MODEL_NAME}"
+export NUM_LOCAL_AGGS="${NUM_LOCAL_AGGS_ENV}"
+
+envsubst '${REGISTRY} ${TAG} ${MODEL_NAME} ${NUM_LOCAL_AGGS}' \
+    < Client/manifest.yaml \
+    | kubectl --context kind-sfl-edge apply --server-side --force-conflicts -f -
 
 
 
-
-log "[sfl-edge] Kliensek telepítése..."
-for i in $(seq 1 "${TOTAL_CLIENTS}"); do
-    export CLIENT_ID="client-${i}"
-    export KSVC_SUFFIX="-client-${i}"
-    
-    envsubst '${REGISTRY} ${TAG} ${CLIENT_ID} ${KSVC_SUFFIX}' \
-        < Client/manifest.yaml \
-        | kubectl --context kind-sfl-edge apply -f -
-done
-
-log "Várakozás az indulásra..."
+# Várakozás
+log "Várakozás a service-ek indulására..."
 for cluster in sfl-global sfl-local sfl-edge; do
-    kubectl --context "kind-${cluster}" wait --for=condition=Ready ksvc --all --timeout=120s --namespace=default || true
+    kubectl --context "kind-${cluster}" wait --for=condition=Ready ksvc --all \
+        --timeout=180s --namespace=default || true
 done
+
 log "Deploy kész!"
+log "  Edge services: gateway, preprocessing, training, updater-client"
+log "  Local services: receiver-local, counter-local, aggregator-local"
+log "  Global threshold: ${THRESHOLD_GLOBAL} local agg  |  Local threshold: ${THRESHOLD_LOCAL} kliens/agg"

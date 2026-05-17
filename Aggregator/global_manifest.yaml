@@ -112,8 +112,6 @@ spec:
           value: "${MODE}"
         - name: LOCAL_ID
           value: "${LOCAL_ID}"
-        - name: GLOBAL_WEIGHTS_KEY
-          value: "global:aggregated:weights"
         - name: BROKER_URL
           value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
 ---
@@ -136,8 +134,8 @@ spec:
           value: "valkey"
         - name: LOCAL_ID
           value: "${LOCAL_ID}"
-        - name: CLIENT_URLS
-          value: "${CLIENT_URLS}"
+        - name: BROKER_URL
+          value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
 ---
 # --- 7. TRIGGERS (Szűréssel és Suffix-szel) ---
 apiVersion: eventing.knative.dev/v1
@@ -224,15 +222,16 @@ spec:
     backoffDelay: "PT3S"
     timeout: "PT120S"
 ---
-# 8. HÍD TRIGGER (BROADCAST): GLOBAL -> EDGE 
+# 8. HÍD TRIGGER: GLOBAL -> EDGE 
 apiVersion: eventing.knative.dev/v1
 kind: Trigger
 metadata:
-  name: bridge-to-edge-1
+  name: bridge-to-edge
 spec:
   broker: default
   filter:
     attributes:
       type: sfl.model.updated
+      source: updater-global-aggregator
   subscriber:
-    uri: http://edge-1-broker/default/default
+    uri: http://edge-broker.default.svc.cluster.local/default/default
