@@ -62,8 +62,8 @@ def run(model: str, aggregator: str, n_rounds: int, client_nums: list, n_local_a
         results = run_round(client_nums, model, rnd)
         ok     = [r for r in results.values() if r.success]
         lats   = [r.latency_s for r in ok]
-        losses = [r.metric.get("loss_mse",  0.0) for r in ok if r.metric]
-        rmses  = [r.metric.get("loss_rmse", 0.0) for r in ok if r.metric]
+        losses = [r.metric.get("loss_mse", r.metric.get("loss", 0.0)) for r in ok if r.metric]
+        rmses  = [r.metric.get("loss_rmse", r.metric.get("accuracy", 0.0)) for r in ok if r.metric]
 
         avg_loss = sum(losses) / len(losses) if losses else 0.0
         avg_rmse = sum(rmses)  / len(rmses)  if rmses  else 0.0

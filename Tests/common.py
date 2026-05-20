@@ -1,4 +1,4 @@
-"""Közös segédfüggvények az ALLINONE tesztek számára."""
+"""Közös segédfüggvények az tesztek számára."""
 
 import json
 import math
@@ -47,19 +47,22 @@ def _get(url, headers, timeout=10) -> dict:
     try:
         r = requests.get(url, headers=headers, timeout=timeout)
         return r.json() if r.status_code == 200 else {}
-    except Exception:
+    except Exception as err:
+        print(f"\n[HTTP GET HIBA] {url} -> {err}")
         return {}
 
 def _delete(url, headers, timeout=15):
     try:
         requests.delete(url, headers=headers, timeout=timeout)
-    except Exception:
+    except Exception as err:
+        print(f"\n[HTTP GET HIBA] {url} -> {err}")
         pass
 
 def _post(url, data, headers, timeout=60) -> int:
     try:
         return requests.post(url, json=data, headers=headers, timeout=timeout).status_code
-    except Exception:
+    except Exception as err:
+        print(f"\n[HTTP POST HIBA] {url} -> {err}")
         return 0
 
 # State management

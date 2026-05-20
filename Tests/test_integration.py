@@ -9,7 +9,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(__file__))
 from common import (
-    SETTLE_TIME, clear_all, client_metrics, run_round,
+    SETTLE_TIME, clear_all, run_round,
     patch_thresholds, patch_global_threshold,
 )
 

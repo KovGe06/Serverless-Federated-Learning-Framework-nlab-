@@ -10,10 +10,10 @@
 # Konfiguráció (env változókkal felülírható):
 #   CLIENT_SCALES   "4 8 16 32 64"
 #   AGG_SCALES      "2 4 8 16"
-#   ROUNDS          3
+#   ROUNDS          5
 #   AGGREGATORS     "fed_avg fed_median fed_weighted_avg"
 #   MODELS          "linear_regression neural_trajectory pytorch_trajectory mnist_model ResNet_model"
-#   MODEL_ROUNDS    5
+#   MODEL_ROUNDS    10
 #   MODEL_CLIENTS   "1 2"
 #   SKIP_INTEGRATION  ""   (ha be van állítva, kihagyja)
 #   SKIP_SCALE        ""
@@ -30,13 +30,19 @@ set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PY="python3"
 
-CLIENT_SCALES="${CLIENT_SCALES:-4 8 16 32 64}"
-AGG_SCALES="${AGG_SCALES:-2 4 8 16}"
-ROUNDS="${ROUNDS:-3}"
-MODELS="${MODELS:-linear_regression neural_trajectory pytorch_trajectory mnist_model ResNet_model}"
+CLIENT_SCALES="${CLIENT_SCALES:-4 16 64 256 1024}"
+
+AGG_SCALES="${AGG_SCALES:-2 4 8 32 128 512}"
+
+ROUNDS="${ROUNDS:-10}"
+
+MODELS="${MODELS:-linear_regression neural_trajectory pytorch_trajectory ResNet_model}"
+
 AGGREGATORS="${AGGREGATORS:-fed_avg fed_median fed_weighted_avg}"
-MODEL_ROUNDS="${MODEL_ROUNDS:-5}"
-MODEL_CLIENTS="${MODEL_CLIENTS:-1 2}"
+
+MODEL_ROUNDS="${MODEL_ROUNDS:-20}"
+
+MODEL_CLIENTS="${MODEL_CLIENTS:-1 2 4 16 64 256}"
 
 SKIP_INTEGRATION="${SKIP_INTEGRATION:-}"
 SKIP_SCALE="${SKIP_SCALE:-}"
@@ -89,20 +95,23 @@ section "2. skálázhatóság"
 if [[ -n "$SKIP_SCALE" ]]; then
     echo "kihagyva"; (( SKIP++ )) || true
 else
-    for aggregator in $AGGREGATORS; do
-        for n_aggs in $AGG_SCALES; do
-            for n_clients in $CLIENT_SCALES; do
-                if (( n_clients < n_aggs )); then
-                    echo "skip: $n_clients kliens < $n_aggs agg"
-                    (( SKIP++ )) || true
-                    continue
-                fi
-                run_step "${n_clients}cl x ${n_aggs}agg [$aggregator]" \
-                    "$PY" "$DIR/test_scalability.py" \
-                        --clients    "$n_clients" \
-                        --aggs       "$n_aggs"    \
-                        --rounds     "$ROUNDS"    \
-                        --aggregator "$aggregator"
+    for model in $MODELS; do
+        for aggregator in $AGGREGATORS; do
+            for n_aggs in $AGG_SCALES; do
+                for n_clients in $CLIENT_SCALES; do
+                    if (( n_clients < n_aggs )); then
+                        echo "skip: $n_clients kliens < $n_aggs agg"
+                        (( SKIP++ )) || true
+                        continue
+                    fi
+                    run_step "${n_clients}cl x ${n_aggs}agg [$aggregator]" \
+                        "$PY" "$DIR/test_scalability.py" \
+                            --clients    "$n_clients" \
+                            --aggs       "$n_aggs"    \
+                            --rounds     "$ROUNDS"    \
+                            --model      "$model"     \
+                            --aggregator "$aggregator"
+                done
             done
         done
     done
