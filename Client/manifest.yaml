@@ -81,11 +81,17 @@ metadata:
   name: training
 spec:
   template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/max-scale: "8"
     spec:
+      containerConcurrency: 1
       containers:
       - image: ${REGISTRY}/sfl-client-training:${TAG}
         imagePullPolicy: IfNotPresent
         env:
+        - name: OMP_NUM_THREADS    # ez csak az egy gépen futás miatt
+          value: "1"
         - name: VALKEY_HOST
           value: "valkey.default.svc.cluster.local"
         - name: BROKER_URL

@@ -8,7 +8,7 @@ setup(
         "flask>=2.0.0",
         "redis>=4.0.0",
         "requests>=2.25.0",
-        "cloudevents>=1.0.0",
+        "cloudevents>=2.0.0",
         "numpy>=1.20.0",
     ],
     extras_require={

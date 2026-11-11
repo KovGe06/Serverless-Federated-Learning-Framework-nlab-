@@ -10,7 +10,7 @@ import time
 sys.path.insert(0, os.path.dirname(__file__))
 from common import (
     SETTLE_TIME, clear_all, run_round,
-    patch_thresholds, patch_global_threshold,
+    patch_thresholds, patch_global_threshold, patch_model,
 )
 
 NUM_LOCAL_AGGS = int(os.getenv("NUM_LOCAL_AGGS", "2"))
@@ -26,6 +26,7 @@ def main():
     print("═" * 55)
 
     print("\n  Threshold patch ...", end=" ", flush=True)
+    patch_model(MODEL)
     patch_thresholds(NUM_LOCAL_AGGS, 1)
     patch_global_threshold(NUM_LOCAL_AGGS)
     print("kész")

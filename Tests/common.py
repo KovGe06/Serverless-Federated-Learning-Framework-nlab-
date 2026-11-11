@@ -19,9 +19,9 @@ CLUSTER = {
     "global": {"ip": "127.0.0.1", "port": 8080},
 }
 
-POLL_INTERVAL   = float(os.getenv("POLL_INTERVAL",   "2"))
-POLL_ATTEMPTS   = int(os.getenv("POLL_ATTEMPTS",     "150"))
-GATEWAY_TIMEOUT = int(os.getenv("GATEWAY_TIMEOUT",   "60"))
+POLL_INTERVAL   = float(os.getenv("POLL_INTERVAL",   "0.5"))
+POLL_ATTEMPTS   = int(os.getenv("POLL_ATTEMPTS",     "600"))   # 600 x 0.5 s = 5 perc
+GATEWAY_TIMEOUT = int(os.getenv("GATEWAY_TIMEOUT",   "150"))   # a lassú kliens miatt a lánc szinkron
 SETTLE_TIME     = int(os.getenv("SETTLE_TIME",       "8"))
 ROUND_SETTLE    = int(os.getenv("ROUND_SETTLE",      "3"))
 
@@ -87,7 +87,12 @@ def clear_global_agg():
     base, hdrs = global_url()
     _delete(f"{base}/metrics", hdrs, timeout=15)
 
+def clear_global_model():
+    base, hdrs = edge_url()
+    _delete(f"{base}/model", hdrs)
+
 def clear_all(client_ids: list, num_local_aggs: int):
+    clear_global_model()
     for cid in client_ids:
         clear_client(cid)
     for i in range(1, num_local_aggs + 1):

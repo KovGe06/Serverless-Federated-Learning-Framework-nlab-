@@ -1,6 +1,6 @@
 """
 Futtatás:
-    python3 Tests/aggregator_integration_test/global_integration_test.py
+    python3 Tests/test_global_aggregator.py
 """
 import os
 import sys

@@ -1,28 +1,19 @@
-from abc import ABC, abstractmethod
-from typing import Any, Dict
+class FLModel:
 
-class FLModel(ABC):
+    def __init__(self):
+        self.weights = {}
 
-    def __init__(self) -> None:
-        self.weights: Dict[str, Any] = {}
+    def initialize(self):
+        raise NotImplementedError
 
-    @abstractmethod
-    def initialize(self) -> None:
-        """Inicailáció"""
-        pass
+    def train(self, payload):
+        raise NotImplementedError
 
-    @abstractmethod
-    def train(self, payload: Dict[str, Any]) -> None:
-        """Tanítás"""
-        pass
+    def evaluate(self, payload):
+        raise NotImplementedError
 
-    @abstractmethod
-    def evaluate(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """kiértékelés"""
-        pass
-
-    def get_weights(self) -> Dict[str, Any]:
+    def get_weights(self):
         return self.weights
 
-    def set_weights(self, weights: Dict[str, Any]) -> None:
+    def set_weights(self, weights):
         self.weights = weights

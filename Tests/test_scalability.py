@@ -2,7 +2,7 @@
 """
 Futtatás:
     python3 Tests/test_scalability.py --clients 64 --aggs 8 --rounds 3
-    python3 Tests/test_scalability.py --clients 16 --aggs 4 --rounds 5 --model neural_trajectory --aggregator fed_median
+    python3 Tests/test_scalability.py --clients 16 --aggs 4 --rounds 5 --model GRUfl --aggregator fed_median
 """
 import argparse
 import json

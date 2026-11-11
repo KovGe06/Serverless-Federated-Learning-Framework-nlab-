@@ -2,7 +2,7 @@
 """
 Futtatás:
     python3 Tests/test_convergence.py --model linear_regression --aggregator fed_avg --rounds 5
-    python3 Tests/test_convergence.py --model neural_trajectory --aggregator fed_median --clients 1 2
+    python3 Tests/test_convergence.py --model GRUfl --aggregator fed_median --clients 1 2
 """
 import argparse
 import json
@@ -17,7 +17,7 @@ from common import (
     RESULTS_DIR, ROUND_SETTLE, SETTLE_TIME,
     clear_all, clear_global_agg, clear_local_agg, reset_client_round,
     patch_thresholds, patch_global_threshold, patch_model, patch_aggregator,
-    run_round,
+    run_round, client_metrics,
 )
 
 
@@ -79,6 +79,13 @@ def run(model: str, aggregator: str, n_rounds: int, client_nums: list, n_local_a
             "avg_loss": avg_loss, "avg_rmse": avg_rmse,
             "avg_lat": avg_lat, "divergence": div,
         }
+        if model == "GRUfl":
+            from evaluate import evaluate_global
+            rec.update(evaluate_global())
+            rec["weights_kb"] = sum(r.metric.get("weights_kb", 0) for r in ok) / max(1, len(ok))
+            print(f"       globális modell: ADE={rec['test_ade']:.2f}px  FDE={rec['test_fde']:.2f}px  "
+                  f"torzítás=({rec['bias_x']:+.2f}, {rec['bias_y']:+.2f})px  "
+                  f"kamerák ADE szórása={rec['camera_ade_std']:.2f}px")
         history.append(rec)
 
         fail_str = "" if len(ok) == len(client_nums) else f"  FAIL×{len(client_nums)-len(ok)}"
@@ -108,10 +115,10 @@ def run(model: str, aggregator: str, n_rounds: int, client_nums: list, n_local_a
 def main():
     p = argparse.ArgumentParser(description="SFL Model Comparison")
     p.add_argument("--model",      type=str, required=True,
-                   help="Modell neve (pl. linear_regression, neural_trajectory, mnist_model)")
+                   help="Modell neve (pl. GRUfl, linear_regression)")
     p.add_argument("--aggregator", type=str, default="fed_avg",
                    help="Aggregátor neve (fed_avg | fed_median | fed_weighted_avg)")
-    p.add_argument("--rounds",     type=int, default=5)
+    p.add_argument("--rounds",     type=int, default=30)
     p.add_argument("--clients",    type=int, nargs="+", default=[1, 2],
                    help="Kliens sorszámok, pl. --clients 1 2")
     p.add_argument("--local-aggs", type=int, default=2)

@@ -1,6 +1,6 @@
 import os
 import traceback
-from flask import Flask, request
+from flask import Flask
 from sfl_framework.valkey_client import read, agg_key
 from sfl_framework.events import send_event
 
@@ -10,18 +10,14 @@ LOCAL_ID = os.environ.get("LOCAL_ID", "global-aggregator")
 
 
 @app.route("/", methods=["POST"])
-def update_models():
+def update():
     try:
         weights = read(agg_key(LOCAL_ID, "aggregated:weights"))
         if not weights:
-            return "No model found", 200
+            return "", 200
 
-        send_event(
-            "sfl.model.updated",
-            f"updater-{LOCAL_ID}",
-            {"weights": weights},
-        )
-        return "Dispatched", 200
+        send_event("sfl.model.updated", f"updater-{LOCAL_ID}", {"weights": weights})
+        return "", 200
     except Exception as e:
         traceback.print_exc()
         return str(e), 500

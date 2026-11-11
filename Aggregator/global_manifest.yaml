@@ -88,6 +88,8 @@ spec:
           value: "${LOCAL_ID}"
         - name: BROKER_URL
           value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
+        - name: AGGREGATION_TIMEOUT_S
+          value: "300"
 ---
 # --- 5. AGGREGATOR ---
 apiVersion: serving.knative.dev/v1
@@ -235,3 +237,18 @@ spec:
       source: updater-global-aggregator
   subscriber:
     uri: http://edge-broker.default.svc.cluster.local/default/default
+---
+# 9. IDŐZÍTŐ: percenként ellenőrizzük a késő lokális aggregátorokat
+apiVersion: sources.knative.dev/v1
+kind: PingSource
+metadata:
+  name: timeout-check${KSVC_SUFFIX}
+spec:
+  schedule: "* * * * *"
+  contentType: "application/json"
+  data: '{"timeout_check": true}'
+  sink:
+    ref:
+      apiVersion: serving.knative.dev/v1
+      kind: Service
+      name: counter${KSVC_SUFFIX}

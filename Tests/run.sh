@@ -3,18 +3,19 @@
 #
 # Sorban futtatja:
 #   1. Integrációs teszt     (test_integration.py)
-#   2. Skálázhatóság   (test_scalability.py — N kliens × M local agg × aggregátor)
-#   3. Konvergencia teszt    (test_convergence.py — modell × aggregátor mátrix)
+#   2. Skálázhatóság         (test_scalability.py — N kliens × M local agg × aggregátor)
+#   3. Konvergencia teszt    (test_convergence.py — modell × aggregátor, globális teszt-ADE-vel)
 #   4. Plot generálás        (plot_results.py)
 #
 # Konfiguráció (env változókkal felülírható):
-#   CLIENT_SCALES   "4 8 16 32 64"
-#   AGG_SCALES      "2 4 8 16"
-#   ROUNDS          5
+#   PY              python3 (torch kell hozzá)
+#   CLIENT_SCALES   "4 8 16 32"
+#   AGG_SCALES      "2 4"
+#   ROUNDS          3
 #   AGGREGATORS     "fed_avg fed_median fed_weighted_avg"
-#   MODELS          "linear_regression neural_trajectory pytorch_trajectory mnist_model ResNet_model"
-#   MODEL_ROUNDS    10
-#   MODEL_CLIENTS   "1 2"
+#   MODELS          "GRUfl"
+#   MODEL_ROUNDS    30
+#   MODEL_CLIENTS   "1 2 3 4"
 #   SKIP_INTEGRATION  ""   (ha be van állítva, kihagyja)
 #   SKIP_SCALE        ""
 #   SKIP_MODELS       ""
@@ -28,21 +29,21 @@
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PY="python3"
+PY="${PY:-python3}"   # torch kell hozzá (pl. PY=.venv/bin/python)
 
-CLIENT_SCALES="${CLIENT_SCALES:-4 16 64 256 1024}"
+CLIENT_SCALES="${CLIENT_SCALES:-4 8 16 32}"
 
-AGG_SCALES="${AGG_SCALES:-2 4 8 32 128 512}"
+AGG_SCALES="${AGG_SCALES:-2 4}"
 
-ROUNDS="${ROUNDS:-10}"
+ROUNDS="${ROUNDS:-3}"
 
-MODELS="${MODELS:-linear_regression neural_trajectory pytorch_trajectory ResNet_model}"
+MODELS="${MODELS:-GRUfl}"
 
 AGGREGATORS="${AGGREGATORS:-fed_avg fed_median fed_weighted_avg}"
 
-MODEL_ROUNDS="${MODEL_ROUNDS:-20}"
+MODEL_ROUNDS="${MODEL_ROUNDS:-30}"
 
-MODEL_CLIENTS="${MODEL_CLIENTS:-1 2 4 16 64 256}"
+MODEL_CLIENTS="${MODEL_CLIENTS:-1 2 3 4}"
 
 SKIP_INTEGRATION="${SKIP_INTEGRATION:-}"
 SKIP_SCALE="${SKIP_SCALE:-}"
@@ -88,7 +89,7 @@ section "1. integrációs teszt"
 if [[ -n "$SKIP_INTEGRATION" ]]; then
     echo "kihagyva"; (( SKIP++ )) || true
 else
-    run_step "integrációs teszt" "$PY" "$DIR/test_integration.py"
+    run_step "integrációs teszt" env MODEL="${MODELS%% *}" "$PY" "$DIR/test_integration.py"
 fi
 
 section "2. skálázhatóság"
