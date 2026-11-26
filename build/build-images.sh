@@ -28,11 +28,13 @@ build_and_tag "Aggregator/Aggregator/Dockerfile" "sfl-aggregator-aggregator"
 build_and_tag "Aggregator/Counter/Dockerfile"    "sfl-aggregator-counter"
 build_and_tag "Aggregator/Reciever/Dockerfile"   "sfl-aggregator-receiver"
 build_and_tag "Aggregator/Updater/Dockerfile"    "sfl-aggregator-updater"
+build_and_tag "Aggregator/Barycenter/Dockerfile" "sfl-aggregator-barycenter"
 
 # A Client komponensek
 build_and_tag "Client/Ingress_Gateway/Dockerfile" "sfl-client-gateway"
 build_and_tag "Client/Preprocessing/Dockerfile"   "sfl-client-preprocessing"
 build_and_tag "Client/Training/Dockerfile"        "sfl-client-training"
 build_and_tag "Client/Updater/Dockerfile"         "sfl-client-updater"
+build_and_tag "Client/FedBary/Dockerfile"         "sfl-client-fedbary"
 
 log "Minden image kész!"

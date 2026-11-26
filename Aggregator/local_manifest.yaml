@@ -193,3 +193,62 @@ spec:
       apiVersion: serving.knative.dev/v1
       kind: Service
       name: counter-local
+---
+# 11. BARYCENTER (FedBary szerver oldal: Wasserstein-baricentrum, eta_Q a klienseknek)
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: barycenter-local
+spec:
+  template:
+    spec:
+      containers:
+      - image: ${REGISTRY}/sfl-aggregator-barycenter:${TAG}
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8080
+        env:
+        - name: OMP_NUM_THREADS
+          value: "1"
+        - name: VALKEY_HOST
+          value: "valkey"
+        - name: BROKER_URL
+          value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
+        - name: THRESHOLD                        # ennyi kliens gamma-ját várja meg lépésenként
+          value: "${THRESHOLD}"
+        - name: FEDBARY_SUPPORT_POINT_COUNT      # a baricentrum (Q) pontjainak száma
+          value: "100"
+---
+# 12. TRIGGER: barycenter-hez (a kliensek gamma-i)
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: trigger-barycenter-local
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: sfl.fedbary.gamma
+  subscriber:
+    ref:
+      apiVersion: serving.knative.dev/v1
+      kind: Service
+      name: barycenter-local
+  delivery:
+    retry: 5
+    backoffPolicy: linear
+    backoffDelay: "PT3S"
+    timeout: "PT120S"
+---
+# 13. HÍD TRIGGER: Local -> Edge (FedBary válaszok a klienseknek)
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: bridge-to-edge-fedbary
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: sfl.fedbary
+  subscriber:
+    uri: http://edge-broker.default.svc.cluster.local/default/default

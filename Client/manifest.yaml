@@ -73,6 +73,8 @@ spec:
           value: "valkey.default.svc.cluster.local"
         - name: K_SINK
           value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
+        - name: FEDBARY_DATA_FILTERING_ENABLED
+          value: "0"
 ---
 # 6. TRAINING
 apiVersion: serving.knative.dev/v1
@@ -100,6 +102,12 @@ spec:
           value: "${MODEL_NAME}"
         - name: NUM_LOCAL_AGGS
           value: "${NUM_LOCAL_AGGS}"
+        - name: DIFFERENTIAL_PRIVACY_EPSILON
+          value: "0"
+        - name: DIFFERENTIAL_PRIVACY_DELTA
+          value: "1e-5"
+        - name: DIFFERENTIAL_PRIVACY_CLIP_NORM
+          value: "1.0"
 ---
 # 7. UPDATER
 apiVersion: serving.knative.dev/v1
@@ -115,6 +123,34 @@ spec:
         env:
         - name: VALKEY_HOST
           value: "valkey.default.svc.cluster.local"
+---
+# 8. FEDBARY 
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: fedbary
+spec:
+  template:
+    spec:
+      containerConcurrency: 1
+      containers:
+      - image: ${REGISTRY}/sfl-client-fedbary:${TAG}
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: OMP_NUM_THREADS
+          value: "1"
+        - name: VALKEY_HOST
+          value: "valkey.default.svc.cluster.local"
+        - name: BROKER_URL
+          value: "http://broker-ingress.knative-eventing.svc.cluster.local/default/default"
+        - name: NUM_LOCAL_AGGS
+          value: "${NUM_LOCAL_AGGS}"
+        - name: FEDBARY_BARYCENTER_ITERATIONS
+          value: "10"
+        - name: FEDBARY_SUPPORT_POINT_COUNT
+          value: "100"
+        - name: FEDBARY_OUTLIER_MAD_MULTIPLIER
+          value: "10"
 ---
 # 8. TRIGGER: preprocessing-hoz
 apiVersion: eventing.knative.dev/v1
@@ -189,5 +225,39 @@ spec:
   filter:
     attributes:
       type: sfl.client.weights.ready
+  subscriber:
+    uri: http://local-broker.default.svc.cluster.local/default/default
+---
+# 12. TRIGGER: fedbary-hoz 
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: trigger-fedbary
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: sfl.fedbary
+  subscriber:
+    ref:
+      apiVersion: serving.knative.dev/v1
+      kind: Service
+      name: fedbary
+  delivery:
+    retry: 5
+    backoffPolicy: linear
+    backoffDelay: "PT3S"
+    timeout: "PT120S"
+---
+# 13. HÍD TRIGGER: Edge -> Local
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: bridge-to-local-fedbary
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: sfl.fedbary.gamma
   subscriber:
     uri: http://local-broker.default.svc.cluster.local/default/default

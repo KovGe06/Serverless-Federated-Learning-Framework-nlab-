@@ -4,7 +4,7 @@ from sfl_framework.events import send_event
 
 app = Flask(__name__)
 
-ALL_KEYS = ["data:processed", "model:weights", "round", "metrics"]
+ALL_KEYS = ["data:processed", "model:weights", "round", "metrics", "fedbary:result"]
 ROUND_KEYS = ["data:processed", "model:weights"]
 
 
@@ -23,6 +23,7 @@ def metrics(client_id):
         "global_version": int(read_raw("global:model:version") or 0),
         "has_local_weights": read_raw(client_key(client_id, "model:weights")) is not None,
         "rounds": rounds,
+        "fedbary": read(client_key(client_id, "fedbary:result")),
     })
 
 

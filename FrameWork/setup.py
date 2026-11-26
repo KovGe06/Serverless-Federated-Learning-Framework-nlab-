@@ -11,11 +11,4 @@ setup(
         "cloudevents>=2.0.0",
         "numpy>=1.20.0",
     ],
-    extras_require={
-        "test": [
-            "pytest>=6.0.0",
-            "pytest-cov>=2.10.0",
-            "pytest-mock>=3.0.0",
-        ],
-    },
 )

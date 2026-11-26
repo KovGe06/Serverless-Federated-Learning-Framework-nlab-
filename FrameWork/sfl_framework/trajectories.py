@@ -61,8 +61,13 @@ def load_samples(data_dir, sequences):
     return samples
 
 
-def client_samples(data_dir, client_num, num_clients):
+def client_samples(data_dir, client_num, num_clients, split="noniid"):
     sequences = list_sequences(data_dir)
+
+    if split == "iid":
+        samples = load_samples(data_dir, sequences)
+        random.Random(0).shuffle(samples)
+        return samples[client_num - 1::num_clients]
 
     if num_clients <= len(sequences):
         return load_samples(data_dir, sequences_for_client(data_dir, client_num, num_clients))
@@ -72,3 +77,17 @@ def client_samples(data_dir, client_num, num_clients):
     part = (client_num - 1) // len(sequences)
     return load_samples(data_dir, [sequence])[part::copies]
 
+
+def add_noise(samples, fraction, std=50.0):
+    rng = random.Random(1)
+    count = int(len(samples) * fraction)
+    noisy = sorted(rng.sample(range(len(samples)), count))
+    for i in noisy:
+        samples[i] = [value + rng.gauss(0, std) for value in samples[i]]
+    return noisy
+
+
+def accelerations(samples):
+    points = np.array(samples).reshape(len(samples), -1, 2)
+    acc = points[:, 2:] - 2 * points[:, 1:-1] + points[:, :-2]
+    return acc.reshape(len(samples), -1)

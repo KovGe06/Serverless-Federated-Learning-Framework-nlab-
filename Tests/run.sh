@@ -1,148 +1,19 @@
 #!/usr/bin/env bash
-# run.sh — SFL Benchmark orchestrátor
-#
-# Sorban futtatja:
-#   1. Integrációs teszt     (test_integration.py)
-#   2. Skálázhatóság         (test_scalability.py — N kliens × M local agg × aggregátor)
-#   3. Konvergencia teszt    (test_convergence.py — modell × aggregátor, globális teszt-ADE-vel)
-#   4. Plot generálás        (plot_results.py)
-#
-# Konfiguráció (env változókkal felülírható):
-#   PY              python3 (torch kell hozzá)
-#   CLIENT_SCALES   "4 8 16 32"
-#   AGG_SCALES      "2 4"
-#   ROUNDS          3
-#   AGGREGATORS     "fed_avg fed_median fed_weighted_avg"
-#   MODELS          "GRUfl"
-#   MODEL_ROUNDS    30
-#   MODEL_CLIENTS   "1 2 3 4"
-#   SKIP_INTEGRATION  ""   (ha be van állítva, kihagyja)
-#   SKIP_SCALE        ""
-#   SKIP_MODELS       ""
-#   SKIP_PLOT         ""
-#   STOP_ON_FAILURE   ""   (ha be van állítva, leáll az első hibánál)
-#
-#   bash Tests/run.sh
-#   CLIENT_SCALES="64" AGG_SCALES="8" ROUNDS=5 bash Tests/run.sh
-#   SKIP_INTEGRATION=1 SKIP_MODELS=1 bash Tests/run.sh
+# Az összes mérés sorban. A beállítások env változókkal felülírhatók, pl.:
+#   ROUNDS=5 SCALE_ROUNDS=2 STRAGGLER_ROUNDS=3 CLIENTS="4 8" bash Tests/run.sh
+# ROUNDS:           a pontosságot mérő futások (centralizált, legkisebb kliensszám, FL problémák)
+# SCALE_ROUNDS:     a skálázódás futásai (a nagyobb kliensszámok), itt csak a körídő számít
+# STRAGGLER_ROUNDS: a lassú kliens futásai, itt is csak a körídő számít
+# A python-ban torch kell (pl. PY=.venv/bin/python bash Tests/run.sh).
 
-set -uo pipefail
+cd "$(dirname "$0")"
+PY="${PY:-python3}"
+export ROUNDS="${ROUNDS:-30}"
+export SCALE_ROUNDS="${SCALE_ROUNDS:-3}"
+export STRAGGLER_ROUNDS="${STRAGGLER_ROUNDS:-10}"
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PY="${PY:-python3}"   # torch kell hozzá (pl. PY=.venv/bin/python)
-
-CLIENT_SCALES="${CLIENT_SCALES:-4 8 16 32}"
-
-AGG_SCALES="${AGG_SCALES:-2 4}"
-
-ROUNDS="${ROUNDS:-3}"
-
-MODELS="${MODELS:-GRUfl}"
-
-AGGREGATORS="${AGGREGATORS:-fed_avg fed_median fed_weighted_avg}"
-
-MODEL_ROUNDS="${MODEL_ROUNDS:-30}"
-
-MODEL_CLIENTS="${MODEL_CLIENTS:-1 2 3 4}"
-
-SKIP_INTEGRATION="${SKIP_INTEGRATION:-}"
-SKIP_SCALE="${SKIP_SCALE:-}"
-SKIP_MODELS="${SKIP_MODELS:-}"
-SKIP_PLOT="${SKIP_PLOT:-}"
-STOP_ON_FAILURE="${STOP_ON_FAILURE:-}"
-
-PASS=0
-FAIL=0
-SKIP=0
-FAILURES=()
-
-section() { echo ""; echo "=== $* ==="; }
-
-run_step() {
-    local label="$1"; shift
-    echo "--- $label"
-    if "$@"; then
-        echo "ok: $label"
-        (( PASS++ )) || true
-    else
-        echo "FAIL: $label"
-        (( FAIL++ )) || true
-        FAILURES+=("$label")
-        if [[ -n "$STOP_ON_FAILURE" ]]; then
-            _summary; exit 1
-        fi
-    fi
-}
-
-_summary() {
-    echo ""
-    echo "pass: $PASS  fail: $FAIL  skip: $SKIP"
-    for f in "${FAILURES[@]}"; do echo "  FAIL: $f"; done
-}
-
-echo "SFL Benchmark  $(date '+%Y-%m-%d %H:%M')"
-echo "clients=$CLIENT_SCALES  aggs=$AGG_SCALES  rounds=$ROUNDS"
-echo "models=$MODELS"
-echo "aggregators=$AGGREGATORS"
-
-section "1. integrációs teszt"
-if [[ -n "$SKIP_INTEGRATION" ]]; then
-    echo "kihagyva"; (( SKIP++ )) || true
-else
-    run_step "integrációs teszt" env MODEL="${MODELS%% *}" "$PY" "$DIR/test_integration.py"
-fi
-
-section "2. skálázhatóság"
-if [[ -n "$SKIP_SCALE" ]]; then
-    echo "kihagyva"; (( SKIP++ )) || true
-else
-    for model in $MODELS; do
-        for aggregator in $AGGREGATORS; do
-            for n_aggs in $AGG_SCALES; do
-                for n_clients in $CLIENT_SCALES; do
-                    if (( n_clients < n_aggs )); then
-                        echo "skip: $n_clients kliens < $n_aggs agg"
-                        (( SKIP++ )) || true
-                        continue
-                    fi
-                    run_step "${n_clients}cl x ${n_aggs}agg [$aggregator]" \
-                        "$PY" "$DIR/test_scalability.py" \
-                            --clients    "$n_clients" \
-                            --aggs       "$n_aggs"    \
-                            --rounds     "$ROUNDS"    \
-                            --model      "$model"     \
-                            --aggregator "$aggregator"
-                done
-            done
-        done
-    done
-fi
-
-section "3. konvergencia"
-if [[ -n "$SKIP_MODELS" ]]; then
-    echo "kihagyva"; (( SKIP++ )) || true
-else
-    client_args=()
-    for c in $MODEL_CLIENTS; do client_args+=("$c"); done
-
-    for model in $MODELS; do
-        for aggregator in $AGGREGATORS; do
-            run_step "$model / $aggregator" \
-                "$PY" "$DIR/test_convergence.py" \
-                    --model      "$model"       \
-                    --aggregator "$aggregator"  \
-                    --rounds     "$MODEL_ROUNDS" \
-                    --clients    "${client_args[@]}"
-        done
-    done
-fi
-
-section "4. plot"
-if [[ -n "$SKIP_PLOT" ]]; then
-    echo "kihagyva"; (( SKIP++ )) || true
-else
-    run_step "plot" "$PY" "$DIR/plot_results.py"
-fi
-
-_summary
-[[ $FAIL -eq 0 ]]
+$PY test_centralized.py  # viszonyítási alap: centralizált GRU
+$PY test_fl.py            # aggregátor x kliensszám x lokális aggregátorok
+$PY test_problems.py      # FL problémák x aggregátor
+$PY test_efficiency.py    # hideg/meleg kör, nullára skálázás, inferencia
+$PY plot.py               # ábrák és results/summary.md

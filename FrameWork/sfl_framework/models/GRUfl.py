@@ -66,6 +66,13 @@ class Model(FLModel):
         return {"mse": mse, "ade": ade, "fde": fde,
                 "bias_x": bias[0].item(), "bias_y": bias[1].item()}
 
+    def predict(self, payload):
+        x = torch.tensor(payload["observed"], dtype=torch.float32) / SCALE
+        x = x.view(-1, OBS_LEN, 2)
+        with torch.no_grad():
+            pred = self.net(x) * SCALE
+        return pred.tolist()
+
     def get_weights(self):
         weights = {}
         for name, value in self.net.state_dict().items():

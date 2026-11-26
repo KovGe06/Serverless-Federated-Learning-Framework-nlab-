@@ -14,11 +14,16 @@ if [ "$(docker inspect -f '{{.State.Running}}' "${REG_NAME}" 2>/dev/null || true
 fi
 
 create_cluster() {
-    local name="$1" port="$2"
+    local name="$1" port="$2" workers="$3"
+    local worker_nodes=""
+    for i in $(seq 1 "$workers"); do
+        worker_nodes="${worker_nodes}- role: worker
+"
+    done
     if kind get clusters 2>/dev/null | grep -qx "$name"; then
         log "[$name] Már létezik — kihagyva."
     else
-        log "[$name] Létrehozás (hostPort: $port, Registry linkelés)..."
+        log "[$name] Létrehozás (hostPort: $port, $workers worker, Registry linkelés)..."
         
         # Olyan configot generálunk, ami tud a registry-ről
         cat <<EOF | kind create cluster --name "$name" --image kindest/node:v1.29.2 --config=-
@@ -40,6 +45,7 @@ nodes:
     nodeRegistration:
       kubeletExtraArgs:
         fail-swap-on: "false"
+${worker_nodes}
 EOF
     fi
 
@@ -63,8 +69,8 @@ EOF
     kind export kubeconfig --name "$name" --kubeconfig "${HOME}/.kube/config"
 }
 
-create_cluster "sfl-global" "$PORT_GLOBAL"
-create_cluster "sfl-local" "$PORT_LOCAL"
-create_cluster "sfl-edge" "$PORT_EDGE"
+create_cluster "sfl-global" "$PORT_GLOBAL" "$WORKERS_GLOBAL"
+create_cluster "sfl-local" "$PORT_LOCAL" "$WORKERS_LOCAL"
+create_cluster "sfl-edge" "$PORT_EDGE" "$WORKERS_EDGE"
 
 log "Clusterek sikeresen létrehozva és a registry-hez kötve!"

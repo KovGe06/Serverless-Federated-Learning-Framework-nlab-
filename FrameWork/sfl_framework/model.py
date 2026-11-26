@@ -12,6 +12,9 @@ class FLModel:
     def evaluate(self, payload):
         raise NotImplementedError
 
+    def predict(self, payload):
+        raise NotImplementedError
+
     def get_weights(self):
         return self.weights
 

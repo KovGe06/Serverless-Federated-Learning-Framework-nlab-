@@ -2,7 +2,9 @@ import json
 import os
 import time
 import traceback
-from flask import Flask, request
+import numpy as np
+from diffprivlib.mechanisms import GaussianAnalytic
+from flask import Flask, request, jsonify
 from sfl_framework.model_wrapper import Model_Wrapper
 from sfl_framework.valkey_client import read, write, append_record, incr, client_key
 from sfl_framework.events import send_event
@@ -11,6 +13,22 @@ app = Flask(__name__)
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "GRUfl")
 NUM_LOCAL_AGGS = int(os.environ.get("NUM_LOCAL_AGGS", "1"))
+DP_EPSILON = float(os.environ.get("DIFFERENTIAL_PRIVACY_EPSILON", "0"))
+DP_DELTA = float(os.environ.get("DIFFERENTIAL_PRIVACY_DELTA", "1e-5"))
+DP_CLIP = float(os.environ.get("DIFFERENTIAL_PRIVACY_CLIP_NORM", "1.0"))
+
+
+def dp(start_weights, new_weights):
+    keys = [key for key in new_weights if not key.startswith("_")]
+    noise = GaussianAnalytic(epsilon=DP_EPSILON, delta=DP_DELTA, sensitivity=DP_CLIP * len(keys) ** 0.5)
+    for key in keys:
+        start = np.array(start_weights[key])
+        update = np.array(new_weights[key]) - start
+        update = update * min(1, DP_CLIP / (np.linalg.norm(update) + 1e-12))
+        new_weights[key] = (start + np.vectorize(noise.randomise)(update)).tolist()
+    return new_weights
+
+
 def local_id_for(client_id):
     n = int(client_id.split("-")[1])
     return f"local-agg-{(n - 1) % NUM_LOCAL_AGGS + 1}"
@@ -29,13 +47,23 @@ def train():
         global_weights = read("global:model:weights")
         if global_weights:
             model.set_weights(global_weights)
+        start_weights = model.get_weights()
+
+        time.sleep(processed.get("delay", 0))
 
         start = time.time()
         model.train({"client_id": client_id, "data": train_data})
         train_ms = (time.time() - start) * 1000
 
         new_weights = model.get_weights()
+        attack = processed.get("attack", 0)
+        if attack:
+            for key in new_weights:
+                if not key.startswith("_"):
+                    new_weights[key] = (-attack * np.array(new_weights[key])).tolist()
 
+        if DP_EPSILON > 0:
+            new_weights = dp(start_weights, new_weights)
         write(client_key(client_id, "model:weights"), new_weights)
 
         result = model.evaluate({"data": train_data})
@@ -60,6 +88,16 @@ def train():
     except Exception as e:
         traceback.print_exc()
         return str(e), 500
+
+
+@app.route("/predict", methods=["POST"])
+def predict():
+    model = Model_Wrapper(MODEL_NAME, "inference")
+    global_weights = read("global:model:weights")
+    if global_weights:
+        model.set_weights(global_weights)
+    prediction = model.predict(request.get_json())
+    return jsonify({"prediction": prediction})
 
 
 if __name__ == "__main__":

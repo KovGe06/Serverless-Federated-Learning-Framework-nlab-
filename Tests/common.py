@@ -1,240 +1,136 @@
 """Közös segédfüggvények az tesztek számára."""
-
 import json
-import math
 import os
 import subprocess
+import sys
 import threading
 import time
-from dataclasses import dataclass, field
-from typing import Optional
 
 import requests
 
-# ── Cluster config ────────────────────────────────────────────────────────────
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "FrameWork"))
+from sfl_framework.models.GRUfl import Model
+from sfl_framework.trajectories import list_sequences, load_samples
 
-CLUSTER = {
-    "edge":   {"ip": "127.0.0.1", "port": 8082},
-    "local":  {"ip": "127.0.0.1", "port": 8081},
-    "global": {"ip": "127.0.0.1", "port": 8080},
-}
+RESULTS = os.path.join(HERE, "results")
+TEST_DIR = os.path.join(HERE, "..", "DATA", "mot_test")
+TRAIN_DIR = os.path.join(HERE, "..", "DATA", "mot_train")
 
-POLL_INTERVAL   = float(os.getenv("POLL_INTERVAL",   "0.5"))
-POLL_ATTEMPTS   = int(os.getenv("POLL_ATTEMPTS",     "600"))   # 600 x 0.5 s = 5 perc
-GATEWAY_TIMEOUT = int(os.getenv("GATEWAY_TIMEOUT",   "150"))   # a lassú kliens miatt a lánc szinkron
-SETTLE_TIME     = int(os.getenv("SETTLE_TIME",       "8"))
-ROUND_SETTLE    = int(os.getenv("ROUND_SETTLE",      "3"))
-
-CONTEXT_EDGE   = os.getenv("CTX_EDGE",   "kind-sfl-edge")
-CONTEXT_LOCAL  = os.getenv("CTX_LOCAL",  "kind-sfl-local")
-CONTEXT_GLOBAL = os.getenv("CTX_GLOBAL", "kind-sfl-global")
-
-RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
-
-# client_id a request body-ban van.
-
-def _url(cluster: str, service: str):
-    c = CLUSTER[cluster]
-    return f"http://{c['ip']}:{c['port']}", {"Host": f"{service}.default.127.0.0.1.sslip.io"}
-
-def edge_url(client_id=None):  return _url("edge",   "gateway")       
-def local_url(idx=None):       return _url("local",  "receiver-local")
-def global_url():              return _url("global", "receiver-global")
-
-# ── HTTP helpers ──────────────────────────────────────────────────────────────
-
-def _get(url, headers, timeout=10) -> dict:
-    try:
-        r = requests.get(url, headers=headers, timeout=timeout)
-        return r.json() if r.status_code == 200 else {}
-    except Exception as err:
-        print(f"\n[HTTP GET HIBA] {url} -> {err}")
-        return {}
-
-def _delete(url, headers, timeout=15):
-    try:
-        requests.delete(url, headers=headers, timeout=timeout)
-    except Exception as err:
-        print(f"\n[HTTP GET HIBA] {url} -> {err}")
-        pass
-
-def _post(url, data, headers, timeout=60) -> int:
-    try:
-        return requests.post(url, json=data, headers=headers, timeout=timeout).status_code
-    except Exception as err:
-        print(f"\n[HTTP POST HIBA] {url} -> {err}")
-        return 0
-
-# State management
-
-def client_metrics(client_id: str) -> dict:
-    base, hdrs = edge_url()   # shared gateway
-    return _get(f"{base}/metrics/{client_id}", hdrs)
-
-def clear_client(client_id: str):
-    base, hdrs = edge_url()
-    _delete(f"{base}/metrics/{client_id}", hdrs, timeout=GATEWAY_TIMEOUT)
-
-def reset_client_round(client_id: str):
-    base, hdrs = edge_url()
-    _delete(f"{base}/metrics/{client_id}?round=1", hdrs, timeout=GATEWAY_TIMEOUT)
-
-def clear_local_agg(idx: int):
-    base, hdrs = local_url()  # shared receiver
-    _delete(f"{base}/metrics?id=local-agg-{idx}", hdrs, timeout=15)
-
-def clear_global_agg():
-    base, hdrs = global_url()
-    _delete(f"{base}/metrics", hdrs, timeout=15)
-
-def clear_global_model():
-    base, hdrs = edge_url()
-    _delete(f"{base}/model", hdrs)
-
-def clear_all(client_ids: list, num_local_aggs: int):
-    clear_global_model()
-    for cid in client_ids:
-        clear_client(cid)
-    for i in range(1, num_local_aggs + 1):
-        clear_local_agg(i)
-    clear_global_agg()
-
-# ── kubectl patching ──────────────────────────────────────────────────────────
-
-def _kubectl_patch(ctx: str, ksvc: str, env_name: str, env_value: str):
-    #Env var patch Knative Service-en: get → modify → apply.
-    #A --type=merge kicseréli az egész containers tömböt (image nélkül → admission hiba).
-    try:
-        # 1. Jelenlegi spec lekérése
-        r = subprocess.run(
-            ["kubectl", f"--context={ctx}", "get", "ksvc", ksvc, "-o", "json"],
-            check=True, capture_output=True, text=True, timeout=30,
-        )
-        spec = json.loads(r.stdout)
-
-        # 2. Env var módosítása vagy hozzáadása
-        envs = spec["spec"]["template"]["spec"]["containers"][0].setdefault("env", [])
-        for e in envs:
-            if e["name"] == env_name:
-                e["value"] = env_value
-                break
-        else:
-            envs.append({"name": env_name, "value": env_value})
-
-        # 3. Apply
-        subprocess.run(
-            ["kubectl", f"--context={ctx}", "apply", "-f", "-"],
-            input=json.dumps(spec), capture_output=True, text=True,
-            check=True, timeout=60,
-        )
-    except subprocess.CalledProcessError as e:
-        err = (e.stderr or "").strip()
-        print(f"  [patch] WARNING {ksvc} {env_name}: {err}")
+EDGE = "kind-sfl-edge"
+LOCAL = "kind-sfl-local"
+GLOBAL = "kind-sfl-global"
+GATEWAY = "http://127.0.0.1:8082"
+GATEWAY_HOST = {"Host": "gateway.default.127.0.0.1.sslip.io"}
+LOCAL_RECEIVER = "http://127.0.0.1:8081"
+LOCAL_RECEIVER_HOST = {"Host": "receiver-local.default.127.0.0.1.sslip.io"}
+GLOBAL_RECEIVER = "http://127.0.0.1:8080"
+GLOBAL_RECEIVER_HOST = {"Host": "receiver-global.default.127.0.0.1.sslip.io"}
+TRAINING_HOST = {"Host": "training.default.127.0.0.1.sslip.io"}
 
 
-def patch_thresholds(num_local_aggs: int, threshold: int):
-    _kubectl_patch(CONTEXT_EDGE,  "training",      "NUM_LOCAL_AGGS", str(num_local_aggs))
-    _kubectl_patch(CONTEXT_LOCAL, "counter-local", "THRESHOLD",      str(threshold))
-    time.sleep(5)
-    print(f"  [patch] NUM_LOCAL_AGGS={num_local_aggs}  THRESHOLD={threshold}")
-
-
-def patch_global_threshold(num_local_aggs: int):
-    _kubectl_patch(CONTEXT_GLOBAL, "counter-global", "THRESHOLD", str(num_local_aggs))
-    time.sleep(5)
-    print(f"  [patch] global counter threshold={num_local_aggs}")
-
-
-def patch_model(model: str):
-    _kubectl_patch(CONTEXT_EDGE, "training", "MODEL_NAME", model)
-    time.sleep(8)
-    print(f"  [patch] MODEL_NAME={model}")
-
-
-def patch_aggregator(name: str):
-    _kubectl_patch(CONTEXT_LOCAL,  "aggregator-local",  "AGGREGATOR_NAME", name)
-    _kubectl_patch(CONTEXT_GLOBAL, "aggregator-global", "AGGREGATOR_NAME", name)
-    time.sleep(8)
-    print(f"  [patch] AGGREGATOR_NAME={name}")
-
-
-# Data generators
-
-from generators import PAYLOAD_GENERATORS, linear_payload as _fallback_payload
-
-def make_payload(model: str, n: int = 200, seed: int = 0, **kwargs) -> dict:
-    return PAYLOAD_GENERATORS.get(model, _fallback_payload)(n=n, seed=seed, **kwargs)
-
-# Client workers
-
-@dataclass
-class ClientResult:
-    client_id: str
-    success:   bool  = False
-    latency_s: float = 0.0
-    metric:    dict  = field(default_factory=dict)
-    error:     str   = ""
-    t_submit:  float = 0.0 #a kiküldés ideje
-    t_trained: Optional[float] = None 
-    t_global:  Optional[float] = None
-
-    def phase_train(self): return (self.t_trained - self.t_submit) if self.t_trained else None
-    def phase_agg(self):   return (self.t_global - self.t_trained) if (self.t_global and self.t_trained) else None
-
-
-def _run_client(client_num: int, model: str, round_num: int, prev_version: int, out: dict, n_clients: int = 4):
-    client_id = f"client-{client_num}"
-    base, hdrs = edge_url()
-    res = ClientResult(client_id=client_id)
-    res.t_submit = time.time()
-
-    payload = make_payload(model, n=200, seed=round_num * 1000 + client_num,
-                           round_num=round_num, client_num=client_num, n_clients=n_clients)
-    payload["client_id"] = client_id       # shared gateway olvas belőle
-    sent = False
-    for attempt in range(5):
-        sc = _post(f"{base}/data", payload, hdrs, GATEWAY_TIMEOUT)
-        if sc in (200, 202):
-            sent = True
+def set_env(context, service, name, value):
+    r = subprocess.run(["kubectl", f"--context={context}", "get", "ksvc", service, "-o", "json"],
+                       capture_output=True, text=True)
+    spec = json.loads(r.stdout)
+    envs = spec["spec"]["template"]["spec"]["containers"][0].setdefault("env", [])
+    for e in envs:
+        if e["name"] == name:
+            e["value"] = str(value)
             break
-        time.sleep(5 if attempt else 0)
-
-    if not sent:
-        res.error = "data send failed"
-        out[client_id] = res
-        return
-
-    for _ in range(POLL_ATTEMPTS):
-        st = client_metrics(client_id)
-        now = time.time()
-        if st.get("has_local_weights") and res.t_trained is None:
-            res.t_trained = now
-        if int(st.get("global_version", 0)) > prev_version:
-            res.t_global  = now
-            res.success   = True
-            res.latency_s = round(now - res.t_submit, 2)
-            rounds = st.get("rounds", [])
-            res.metric = rounds[-1] if rounds else {}
-            out[client_id] = res
-            return
-        time.sleep(POLL_INTERVAL)
-
-    res.error = "timeout"
-    out[client_id] = res
+    else:
+        envs.append({"name": name, "value": str(value)})
+    subprocess.run(["kubectl", f"--context={context}", "apply", "-f", "-"],
+                   input=json.dumps(spec), capture_output=True, text=True)
 
 
-def run_round(client_nums: list, model: str, round_num: int) -> dict:
-    prev = {ci: int(client_metrics(f"client-{ci}").get("global_version", 0))
-            for ci in client_nums}
-    out = {}
-    threads = [
-        threading.Thread(target=_run_client, args=(ci, model, round_num, prev[ci], out, len(client_nums)), daemon=True)
-        for ci in client_nums
-    ]
-    for t in threads: t.start()
-    for t in threads: t.join(timeout=POLL_ATTEMPTS * POLL_INTERVAL + 30)
-    for ci in client_nums:
-        if f"client-{ci}" not in out:
-            out[f"client-{ci}"] = ClientResult(client_id=f"client-{ci}", error="thread timeout")
-    return out
+def setup(aggregator, clients, local_aggs):
+    per_agg = max(1, clients // local_aggs)
+    set_env(EDGE, "training", "MODEL_NAME", "GRUfl")
+    set_env(EDGE, "training", "NUM_LOCAL_AGGS", local_aggs)
+    set_env(EDGE, "fedbary", "NUM_LOCAL_AGGS", local_aggs)
+    set_env(LOCAL, "aggregator-local", "AGGREGATOR_NAME", aggregator)
+    set_env(LOCAL, "counter-local", "THRESHOLD", per_agg)
+    set_env(LOCAL, "barycenter-local", "THRESHOLD", per_agg)
+    set_env(GLOBAL, "aggregator-global", "AGGREGATOR_NAME", aggregator)
+    set_env(GLOBAL, "counter-global", "THRESHOLD", local_aggs)
+    time.sleep(10)
 
+    requests.delete(f"{GATEWAY}/model", headers=GATEWAY_HOST)
+    for c in range(1, clients + 1):
+        requests.delete(f"{GATEWAY}/metrics/client-{c}", headers=GATEWAY_HOST, timeout=150)
+    clear_aggregators(local_aggs)
+
+
+def clear_aggregators(local_aggs):
+    for i in range(1, local_aggs + 1):
+        requests.delete(f"{LOCAL_RECEIVER}/metrics?id=local-agg-{i}", headers=LOCAL_RECEIVER_HOST)
+    requests.delete(f"{GLOBAL_RECEIVER}/metrics", headers=GLOBAL_RECEIVER_HOST)
+
+
+def global_version():
+    r = requests.get(f"{GATEWAY}/metrics/client-1", headers=GATEWAY_HOST, timeout=10)
+    return r.json()["global_version"]
+
+
+def send_data(client, clients, extra):
+    message = {"client_id": f"client-{client}", "num_clients": clients}
+    message.update(extra)
+    for attempt in range(5):
+        try:
+            r = requests.post(f"{GATEWAY}/data", json=message, headers=GATEWAY_HOST, timeout=150)
+            if r.status_code in (200, 202):
+                return
+        except requests.RequestException:
+            pass
+        time.sleep(5)
+    print(f"  client-{client}: nem sikerült elküldeni")
+
+
+def run_round(clients, local_aggs, extra=None):
+    extra = extra or {}
+    for c in range(1, clients + 1):
+        requests.delete(f"{GATEWAY}/metrics/client-{c}?round=1", headers=GATEWAY_HOST, timeout=150)
+    clear_aggregators(local_aggs)
+    time.sleep(3)
+
+    version = global_version()
+    start = time.time()
+    threads = []
+    for c in range(1, clients + 1):
+        t = threading.Thread(target=send_data, args=(c, clients, extra.get(c, {})))
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join()
+
+    while time.time() - start < 600:
+        if global_version() > version:
+            return time.time() - start
+        time.sleep(0.5)
+    return None
+
+
+def load_test():
+    return load_samples(TEST_DIR, list_sequences(TEST_DIR))
+
+
+def evaluate(model, test_data):
+    r = model.evaluate({"data": test_data})
+    return {"ade": r["ade"], "fde": r["fde"], "bias_x": r["bias_x"], "bias_y": r["bias_y"]}
+
+
+def evaluate_global(test_data):
+    weights = requests.get(f"{GATEWAY}/model", headers=GATEWAY_HOST, timeout=30).json()
+    model = Model()
+    model.initialize()
+    if weights:
+        model.set_weights(weights)
+    return evaluate(model, test_data)
+
+
+def save(name, data):
+    os.makedirs(RESULTS, exist_ok=True)
+    with open(os.path.join(RESULTS, name), "w") as f:
+        json.dump(data, f, indent=2)
+    print(f"  mentve: results/{name}")
