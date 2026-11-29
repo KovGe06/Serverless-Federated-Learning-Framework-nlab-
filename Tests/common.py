@@ -13,7 +13,11 @@ sys.path.insert(0, os.path.join(HERE, "..", "FrameWork"))
 from sfl_framework.models.GRUfl import Model
 from sfl_framework.trajectories import list_sequences, load_samples
 
-RESULTS = os.path.join(HERE, "results")
+# RUN: hányadik ismétlés, ilyenkor az eredmények a results/run_<RUN> mappába kerülnek
+RUN = os.getenv("RUN")
+RESULTS = os.path.join(HERE, "results", f"run_{RUN}") if RUN else os.path.join(HERE, "results")
+# ennyi ideig várunk egy kör végére (másodperc)
+ROUND_TIMEOUT = int(os.getenv("ROUND_TIMEOUT", "1800"))
 TEST_DIR = os.path.join(HERE, "..", "DATA", "mot_test")
 TRAIN_DIR = os.path.join(HERE, "..", "DATA", "mot_train")
 
@@ -104,7 +108,7 @@ def run_round(clients, local_aggs, extra=None):
     for t in threads:
         t.join()
 
-    while time.time() - start < 600:
+    while time.time() - start < ROUND_TIMEOUT:
         if global_version() > version:
             return time.time() - start
         time.sleep(0.5)
@@ -133,4 +137,4 @@ def save(name, data):
     os.makedirs(RESULTS, exist_ok=True)
     with open(os.path.join(RESULTS, name), "w") as f:
         json.dump(data, f, indent=2)
-    print(f"  mentve: results/{name}")
+    print(f"  mentve: {os.path.relpath(os.path.join(RESULTS, name), HERE)}")

@@ -47,7 +47,6 @@ spec:
   template:
     metadata:
       annotations:
-        autoscaling.knative.dev/min-scale: "1"
         serving.knative.dev/registries-skipping-tag-resolving: "docker.io"
     spec:
       containers:

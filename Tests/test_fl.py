@@ -5,7 +5,7 @@ from common import setup, run_round, load_test, evaluate_global, save
 ROUNDS = int(os.getenv("ROUNDS", "30"))
 SCALE_ROUNDS = int(os.getenv("SCALE_ROUNDS", "3"))
 AGGREGATORS = os.getenv("AGGREGATORS", "fed_avg fed_median fed_weighted_avg").split()
-CLIENTS = [int(x) for x in os.getenv("CLIENTS", "4 8 16 32").split()]
+CLIENTS = [int(x) for x in os.getenv("CLIENTS", "4 8 16 32 64 128 256 512").split()]
 LOCAL_AGGS = [int(x) for x in os.getenv("LOCAL_AGGS", "1 2 4").split()]
 
 test_data = load_test()

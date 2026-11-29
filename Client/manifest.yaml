@@ -83,9 +83,6 @@ metadata:
   name: training
 spec:
   template:
-    metadata:
-      annotations:
-        autoscaling.knative.dev/max-scale: "8"
     spec:
       containerConcurrency: 1
       containers:

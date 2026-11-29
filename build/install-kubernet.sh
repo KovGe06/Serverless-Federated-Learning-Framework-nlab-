@@ -28,3 +28,12 @@ if ! command -v skupper &> /dev/null; then
 else
     log "Skupper CLI már telepítve van."
 fi
+
+if [ ! -f /etc/sysctl.d/99-kind.conf ]; then
+    log "Inotify korlátok emelése a kind miatt..."
+    printf "fs.inotify.max_user_instances=512\nfs.inotify.max_user_watches=524288\n" | sudo tee /etc/sysctl.d/99-kind.conf > /dev/null
+    sudo sysctl --system > /dev/null
+    log "Inotify korlátok beállítva."
+else
+    log "Az inotify korlátok már be vannak állítva."
+fi
