@@ -147,7 +147,7 @@ spec:
         - name: FEDBARY_SUPPORT_POINT_COUNT
           value: "100"
         - name: FEDBARY_OUTLIER_MAD_MULTIPLIER
-          value: "10"
+          value: "100"
 ---
 # 8. TRIGGER: preprocessing-hoz
 apiVersion: eventing.knative.dev/v1

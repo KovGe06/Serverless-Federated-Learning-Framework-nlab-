@@ -179,6 +179,20 @@ spec:
   subscriber:
     uri: http://global-broker.default.svc.cluster.local/default/default
 ---
+# 9b. HÍD TRIGGER: Local -> Edge, csak hierarchia nélkül (flat) használjuk:
+# ha az aggregator-local MODE=global, akkor ő küldi az új modellt közvetlenül a klienseknek
+apiVersion: eventing.knative.dev/v1
+kind: Trigger
+metadata:
+  name: bridge-to-edge-model
+spec:
+  broker: default
+  filter:
+    attributes:
+      type: sfl.model.updated
+  subscriber:
+    uri: http://edge-broker.default.svc.cluster.local/default/default
+---
 # 10. IDŐZÍTŐ: percenként ellenőrizzük a lassú klienseket (straggler)
 apiVersion: sources.knative.dev/v1
 kind: PingSource

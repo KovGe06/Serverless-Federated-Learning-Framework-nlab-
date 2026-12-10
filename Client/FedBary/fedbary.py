@@ -5,7 +5,7 @@ import numpy as np
 from flask import Flask, request
 
 from sfl_framework import fedbary
-from sfl_framework.events import send_event
+from sfl_framework.events import send_event_background
 from sfl_framework.valkey_client import read, write, client_key
 from sfl_framework.trajectories import accelerations
 
@@ -14,7 +14,7 @@ app = Flask(__name__)
 NUM_LOCAL_AGGS = int(os.environ.get("NUM_LOCAL_AGGS", "1"))
 ITERATIONS = int(os.environ.get("FEDBARY_BARYCENTER_ITERATIONS", "10"))
 SUPPORT_POINTS = int(os.environ.get("FEDBARY_SUPPORT_POINT_COUNT", "100"))
-MAD_MULTIPLIER = float(os.environ.get("FEDBARY_OUTLIER_MAD_MULTIPLIER", "10"))
+MAD_MULTIPLIER = float(os.environ.get("FEDBARY_OUTLIER_MAD_MULTIPLIER", "100"))
 
 
 def local_id_for(client_id):
@@ -24,9 +24,9 @@ def local_id_for(client_id):
 
 def send_gamma(client_id, data, gamma, step):
     eta_p, w_client = fedbary.client_distance(data, gamma)
-    write(client_key(client_id, "fedbary:gamma"), {"gamma": gamma.tolist(), "w_client": w_client})
+    write(client_key(client_id, "fedbary:gamma"), {"gamma": gamma.tolist(), "w_client": w_client, "step": step})
     local_id = local_id_for(client_id)
-    send_event("sfl.fedbary.gamma", f"fedbary-{client_id}", { "client_id": client_id, "local_id": local_id, "step": step, "gamma": gamma.tolist(), "w_client": w_client}, localid=local_id)
+    send_event_background("sfl.fedbary.gamma", f"fedbary-{client_id}", { "client_id": client_id, "local_id": local_id, "step": step, "gamma": gamma.tolist(), "w_client": w_client}, localid=local_id)
 
 
 @app.route("/", methods=["POST"])
@@ -44,6 +44,8 @@ def step():
             return "", 200
 
         saved = read(client_key(client_id, "fedbary:gamma"))
+        if saved["step"] != message["step"]:   # kétszer megérkezett, már feldolgozott lépés
+            return "", 200
         gamma = np.array(saved["gamma"])
         eta_q = np.array(message["eta_q"])
         eta_p = fedbary.interpolate(data, gamma)
@@ -64,7 +66,7 @@ def step():
         removed = set(removed)
         processed["data"] = [s for i, s in enumerate(processed["data"]) if i not in removed]
         write(client_key(client_id, "data:processed"), processed)
-        send_event("data.preprocessed", "fedbary", {"status": "ready"}, clientid=client_id)
+        send_event_background("data.preprocessed", "fedbary", {"status": "ready"}, clientid=client_id)
         return "", 200
     except Exception as e:
         traceback.print_exc()

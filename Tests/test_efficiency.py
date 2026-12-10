@@ -9,7 +9,7 @@ from sfl_framework.trajectories import OBS_LEN
 
 CLIENTS = 8
 LOCAL_AGGS = 2
-REQUESTS = 100
+REQUESTS = 2000   # a 0,1%-os hibaarányhoz legalább 1000 kérés kell
 EDGE_SERVICES = ["gateway", "preprocessing", "training", "updater-client", "fedbary"]
 
 
@@ -63,15 +63,23 @@ print("inferencia ...")
 samples = load_test()
 step = len(samples) // REQUESTS
 times = []
+failed = 0
 for sample in samples[::step][:REQUESTS]:
     start = time.time()
-    r = requests.post(f"{GATEWAY}/predict", json={"observed": sample[:2 * OBS_LEN]},
-                      headers=TRAINING_HOST, timeout=120)
-    r.raise_for_status()
-    times.append((time.time() - start) * 1000)
+    try:
+        r = requests.post(f"{GATEWAY}/predict", json={"observed": sample[:2 * OBS_LEN]},
+                          headers=TRAINING_HOST, timeout=120)
+        ok = r.status_code == 200
+    except requests.RequestException:
+        ok = False
+    if ok:
+        times.append((time.time() - start) * 1000)
+    else:
+        failed += 1
 times.sort()
+sent = len(times) + failed
 print(f"inferencia: átlag {statistics.mean(times):.0f} ms, p95 {times[int(len(times) * 0.95) - 1]:.0f} ms, "
-      f"150 ms alatt: {sum(t < 150 for t in times)}/{len(times)}")
+      f"150 ms alatt: {sum(t < 150 for t in times)}/{len(times)}, sikertelen: {failed}/{sent}")
 
 print("várakozás a nullára skálázásra ...")
 to_zero = wait_for_zero()
@@ -82,5 +90,6 @@ save("efficiency.json", {
     "cold_round_s": cold, "warm_round_s": warm, "scale_to_zero_s": to_zero,
     "idle_memory_gib": idle_memory, "busy_memory_gib": busy_memory,
     "inference_avg_ms": statistics.mean(times), "inference_p95_ms": times[int(len(times) * 0.95) - 1],
+    "inference_failed": failed, "inference_sent": sent,
     "inference_ms": times,
 })

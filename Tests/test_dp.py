@@ -1,14 +1,14 @@
 import os
 
-from common import EDGE, setup, run_round, set_env, load_test, evaluate_global, save
+from common import EDGE, setup, run_round, set_env, load_test, evaluate_global, save, round_pods
 
 # A differenciális adatvédelem hatása több kliensszám mellett.
 # Az epsilon = 0 a védelem nélküli futás, ehhez hasonlítjuk a többit.
 ROUNDS = int(os.getenv("DP_ROUNDS", os.getenv("ROUNDS", "30")))
-CLIENTS = [int(x) for x in os.getenv("DP_CLIENTS", "32 512").split()]
+CLIENTS = [int(x) for x in os.getenv("DP_CLIENTS", "4 32").split()]
 EPSILONS = [int(x) for x in os.getenv("DP_EPSILONS", "0 1000 100 10").split()]
 AGGREGATOR = os.getenv("DP_AGGREGATOR", "fed_avg")
-LOCAL_AGGS = int(os.getenv("DP_LOCAL_AGGS", "4"))
+LOCAL_AGGS = int(os.getenv("DP_LOCAL_AGGS", "2"))
 
 test_data = load_test()
 
@@ -27,6 +27,7 @@ for clients in CLIENTS:
             result = evaluate_global(test_data)
             result["round"] = r
             result["time"] = seconds
+            result["pods"] = dict(round_pods)
             history.append(result)
             print(f"  {r}. kör: {seconds:.1f} s  ADE={result['ade']:.2f}  FDE={result['fde']:.2f}")
 

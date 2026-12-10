@@ -16,10 +16,17 @@ from sfl_framework.trajectories import list_sequences, load_samples
 # RUN: hányadik ismétlés, ilyenkor az eredmények a results/run_<RUN> mappába kerülnek
 RUN = os.getenv("RUN")
 RESULTS = os.path.join(HERE, "results", f"run_{RUN}") if RUN else os.path.join(HERE, "results")
+# OUT: külön mérési sor almappája (pl. flat vagy var), hogy ne írja felül a többi eredményt
+if os.getenv("OUT"):
+    RESULTS = os.path.join(HERE, "results", os.getenv("OUT"), f"run_{RUN}" if RUN else "")
+# FLAT=1: hierarchia nélkül, egyetlen lokális aggregátor küldi vissza a modellt a klienseknek
+FLAT = os.getenv("FLAT") == "1"
+# MOT=_var: a módosított, változó sebességű felvételek (Tests/vary_mot.py)
+MOT = os.getenv("MOT", "")
 # ennyi ideig várunk egy kör végére (másodperc)
 ROUND_TIMEOUT = int(os.getenv("ROUND_TIMEOUT", "1800"))
-TEST_DIR = os.path.join(HERE, "..", "DATA", "mot_test")
-TRAIN_DIR = os.path.join(HERE, "..", "DATA", "mot_train")
+TEST_DIR = os.path.join(HERE, "..", "DATA", "mot_test" + MOT)
+TRAIN_DIR = os.path.join(HERE, "..", "DATA", "mot_train" + MOT)
 
 EDGE = "kind-sfl-edge"
 LOCAL = "kind-sfl-local"
@@ -49,7 +56,14 @@ def set_env(context, service, name, value):
 
 
 def setup(aggregator, clients, local_aggs):
+    if FLAT:
+        local_aggs = 1
     per_agg = max(1, clients // local_aggs)
+    set_env(EDGE, "preprocessing", "DATA_DIR", "/app/data/mot_train" + MOT)
+    if FLAT:
+        set_env(LOCAL, "aggregator-local", "MODE", "global")
+    else:
+        set_env(LOCAL, "aggregator-local", "MODE", "local")
     set_env(EDGE, "training", "MODEL_NAME", "GRUfl")
     set_env(EDGE, "training", "NUM_LOCAL_AGGS", local_aggs)
     set_env(EDGE, "fedbary", "NUM_LOCAL_AGGS", local_aggs)
@@ -91,6 +105,31 @@ def send_data(client, clients, extra):
     print(f"  client-{client}: nem sikerült elküldeni")
 
 
+def count_pods():
+    """Szolgáltatásonként hány Knative pod fut most (a leálló podok nélkül), mindhárom klaszterben."""
+    pods = {}
+    for context in (EDGE, LOCAL, GLOBAL):
+        r = subprocess.run(["kubectl", f"--context={context}", "get", "pods", "-l", "serving.knative.dev/service",
+                            "-o", "custom-columns=S:.metadata.labels.serving\\.knative\\.dev/service,D:.metadata.deletionTimestamp",
+                            "--no-headers"], capture_output=True, text=True)
+        for line in r.stdout.splitlines():
+            service, deleted = line.split()
+            if deleted == "<none>":
+                pods[service] = pods.get(service, 0) + 1
+    return pods
+
+
+# az utolsó kör alatt szolgáltatásonként egyszerre futó podok legnagyobb száma
+round_pods = {}
+
+
+def watch_pods(stop):
+    while not stop.is_set():
+        for service, count in count_pods().items():
+            round_pods[service] = max(round_pods.get(service, 0), count)
+        stop.wait(2)
+
+
 def run_round(clients, local_aggs, extra=None):
     extra = extra or {}
     for c in range(1, clients + 1):
@@ -99,6 +138,10 @@ def run_round(clients, local_aggs, extra=None):
     time.sleep(3)
 
     version = global_version()
+    round_pods.clear()
+    stop = threading.Event()
+    watcher = threading.Thread(target=watch_pods, args=(stop,))
+    watcher.start()
     start = time.time()
     threads = []
     for c in range(1, clients + 1):
@@ -108,11 +151,15 @@ def run_round(clients, local_aggs, extra=None):
     for t in threads:
         t.join()
 
+    seconds = None
     while time.time() - start < ROUND_TIMEOUT:
         if global_version() > version:
-            return time.time() - start
+            seconds = time.time() - start
+            break
         time.sleep(0.5)
-    return None
+    stop.set()
+    watcher.join()
+    return seconds
 
 
 def load_test():

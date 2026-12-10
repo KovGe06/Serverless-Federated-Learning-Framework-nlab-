@@ -5,4 +5,7 @@ COPY FrameWork /app/FrameWork
 RUN pip install /app/FrameWork
 COPY Aggregator/Counter/counter.py .
 EXPOSE 80
+# a python PID 1-ként nem reagál a SIGTERM jelre, ezért a leállításhoz SIGINT kell
+STOPSIGNAL SIGINT
+
 CMD ["python", "counter.py"]

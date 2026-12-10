@@ -13,12 +13,13 @@ export STRAGGLER_ROUNDS="${STRAGGLER_ROUNDS:-10}"
 REPEATS="${REPEATS:-5}"
 
 $PY test_centralized.py  # viszonyítási alap: centralizált GRU (rögzített maggal, ezért elég egyszer)
+$PY test_single_camera.py  # centralizált GRU egyetlen felvételen, minden felvételre külön (szintén elég egyszer)
 
 for RUN in $(seq 1 "$REPEATS"); do
     export RUN
     $PY test_fl.py            # aggregátor x kliensszám x lokális aggregátorok
     $PY test_problems.py      # FL problémák x aggregátor
-    $PY test_dp.py            # differenciális adatvédelem 32 és 512 klienssel
+    $PY test_dp.py            # differenciális adatvédelem 4 és 32 klienssel
     $PY test_efficiency.py    # hideg/meleg kör, nullára skálázás, inferencia
 done
 
